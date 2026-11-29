@@ -21,6 +21,7 @@
 #include "kibitzer_evidence_open_ranges.h"
 #include "kibitzer_strategy_p0.h"
 #include "kibitzer_empirical_model.h"
+#include "kibitzer_response_v9.h"
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
@@ -1543,6 +1544,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     }
     std::vector<KibitzerOpponent::Observation> actions,fullJournal;
     std::vector<std::pair<int,int>> currentCommitments;
+    std::vector<KibitzerV9::Seat> responseSeats;
     std::vector<int> villains;
     QVariantList historyAudit;
     int evidenceBB=0,singleVillainStack=0;
@@ -1566,6 +1568,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         if(players)for(const auto& p:*players){
             if(p->getMyID()==0||p->getMyAction()==PLAYER_ACTION_FOLD)continue;
             villains.push_back(p->getMyID());
+            responseSeats.push_back({p->getMyID(),p->getMySet(),p->getMyCash()});
             singleVillainStack=p->getMyCash();
             hasAllIn=hasAllIn||p->getMyAction()==PLAYER_ACTION_ALLIN;
         }
@@ -1744,6 +1747,54 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
             m_kibitzerMonteCarloRuns,modelSeed,boardAnalysis);
     }
 
+    const auto v8=d;
+    KibitzerV9::ShoveAssessment shoveV9;
+    KibitzerV9::CallStress fourBetV9;
+    KibitzerV9::RiverCandidate thirdV9,halfV9;
+    if(comparable&&isPreflop&&v8.action==KibitzerAutoplay::Action::Raise&&
+       v8.amount==input.stack&&preflopAudit.value("priceIncreases").toInt()==0&&
+       preflopAudit.value("limpers").toInt()==0&&!hasAllIn&&
+       !preflopAudit.value("heroPreviouslyRaised").toBool()){
+        KibitzerV9::ShoveInput si{own0,own1,evidenceBB,input.pot,
+            preflopAudit.value("heroCommitted").toInt(),input.stack,responseSeats,{}};
+        for(auto [id,set]:currentCommitments)
+            if(id!=0&&std::find(villains.begin(),villains.end(),id)==villains.end())si.folded.push_back(set);
+        shoveV9=KibitzerV9::assessShove(si,m_kibitzerMonteCarloRuns,modelSeed);
+        d=KibitzerV9::applyShove(v8,shoveV9,own0,own1);
+        preflopAudit["shoveResponseModel"]=shoveV9.valid?
+            QStringLiteral("v9-public-response-scenario-ev"):QStringLiteral("unavailable-chart-fallback");
+    }
+    if(comparable&&isPreflop&&villains.size()==1&&input.price>0&&
+       (hasAllIn||input.price==input.stack)&&
+       preflopAudit.value("priceIncreases").toInt()>=3&&
+       (v8.action==KibitzerAutoplay::Action::Call||v8.action==KibitzerAutoplay::Action::Fold)){
+        fourBetV9=KibitzerV9::fourBetCall(own0,own1,eligiblePot,input.price,m_kibitzerMonteCarloRuns,modelSeed);
+        if(!empirical.valid){
+            evPlan=KibitzerEmpirical::singlePot(eligiblePot,input.price,1);
+            empirical=KibitzerEmpirical::assess(own0,own1,visibleBoard,0,villains,actions,
+                evidenceBB,evPlan,m_kibitzerMonteCarloRuns,modelSeed,boardAnalysis);
+        }
+        d=KibitzerV9::applyClosedCall(v8,fourBetV9,empirical,input.price,own0,own1);
+    }
+    // Terminal bet versus a check: heads-up, villain already checked,
+    // no hero bet this street, legal bet and both players cover it.
+    if(comparable&&!isPreflop&&visibleCount==5&&villains.size()==1&&input.price==0&&
+       !input.alreadyBetThisStreet&&!hasAllIn&&v8.action==KibitzerAutoplay::Action::Check){
+        const bool checked=std::any_of(actions.begin(),actions.end(),[&](const auto& a){
+            return a.seat==villains.front()&&a.street==3&&a.action==2;
+        });
+        if(checked){
+            auto probe=[&](int size){
+                if(size<=0||size<input.minRaise||size>input.maxRaise||size>singleVillainStack||size>input.stack||
+                   input.minRaise<=0)return KibitzerV9::RiverCandidate{};
+                return KibitzerV9::riverProbe(own0,own1,visibleBoard,villains.front(),actions,
+                    evidenceBB,input.pot,size);
+            };
+            thirdV9=probe(input.pot/3);halfV9=probe(input.pot/2);
+            d=KibitzerV9::applyRiver(v8,thirdV9,halfV9);
+        }
+    }
+
     // Only near-pure reference actions are comparable as a categorical
     // disagreement. A mixed strategy is recorded as mixed, not an error.
     if (isPreflop) {
@@ -1820,9 +1871,31 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
             {"continuingEquityLow",responseProbe.valid?QVariant(responseProbe.continueEqLo):QVariant()},
             {"continuingEquityHigh",responseProbe.valid?QVariant(responseProbe.continueEqHi):QVariant()}}}
     };
+    auto responseEstimate=[](const KibitzerV9::Estimate& e){
+        return QVariantMap{{"valid",e.valid},{"ev",e.valid?QVariant(e.ev):QVariant()},
+            {"se",e.valid?QVariant(e.se):QVariant()},{"allFold",e.valid?QVariant(e.allFold):QVariant()},
+            {"samples",e.samples}};
+    };
+    QVariantList shoveScenarios,fourBetScenarios;
+    for(const auto& e:shoveV9.scenarios)shoveScenarios.append(responseEstimate(e));
+    for(const auto& e:fourBetV9.scenarios)fourBetScenarios.append(responseEstimate(e));
+    auto riverAudit=[](const KibitzerV9::RiverCandidate& x){
+        return QVariantMap{{"valid",x.valid},{"bet",x.bet},{"lo",x.valid?QVariant(x.lo):QVariant()},
+            {"hi",x.valid?QVariant(x.hi):QVariant()}};
+    };
+    const QVariantMap responseV9{
+        {"v8Action",actionText(v8.action)},{"v8Reason",QString::fromLatin1(v8.reason)},
+        {"v8Amount",v8.amount},{"changed",d.action!=v8.action||d.amount!=v8.amount},
+        {"shove",QVariantMap{{"valid",shoveV9.valid},{"lo",shoveV9.valid?QVariant(shoveV9.lo):QVariant()},
+            {"hi",shoveV9.valid?QVariant(shoveV9.hi):QVariant()},{"scenarios",shoveScenarios}}},
+        {"closedFourBet",QVariantMap{{"valid",fourBetV9.valid},{"lo",fourBetV9.valid?QVariant(fourBetV9.lo):QVariant()},
+            {"hi",fourBetV9.valid?QVariant(fourBetV9.hi):QVariant()},{"scenarios",fourBetScenarios}}},
+        {"riverThird",riverAudit(thirdV9)},{"riverHalf",riverAudit(halfV9)}
+    };
     const QVariantMap strategyAudit{
         {"modelVersion",QStringLiteral("public-action-likelihood-provisional-v1")},
         {"empiricalV8",empiricalAudit},
+        {"responseV9",responseV9},
         {"valid",inferred.valid},{"manualRange",manualRange},
         {"legacyChoiceOnCorrectedState",actionText(legacy.action)},
         {"legacyReason",QString::fromLatin1(legacy.reason)},{"legacyAmount",legacy.amount},
@@ -1845,7 +1918,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     };
     m_kibitzerAutoSnapshot = advice;
     m_kibitzerAutoMetadata = QVariantMap{
-        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v8-empirical-stress")},
+        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v9-response-ev")},
         {QStringLiteral("choice"), move},
         {QStringLiteral("reason"), QString::fromLatin1(d.reason)},
         {QStringLiteral("provisional"), d.provisional},

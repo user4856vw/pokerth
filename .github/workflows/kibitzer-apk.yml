@@ -175,6 +175,14 @@ jobs:
             tests/kibitzer/test_empirical_v8.cpp src/engine/local_engine/handevaluator.cpp \
             -o /tmp/kibitzer-v8
           /tmp/kibitzer-v8
+      - name: Compile and run V9 response EV and simulation regressions
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_response_v9.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v9
+          /tmp/kibitzer-v9
       - name: Build signed APK
         run: |
           export VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
