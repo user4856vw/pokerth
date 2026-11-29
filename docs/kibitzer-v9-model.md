@@ -30,8 +30,13 @@ Full-deck percentile intervals (1326 combos) are calculated before hero
 blockers: top-tail and power selection integrate to the stipulated
 continuation frequency, with tied classes integrated by mass.
 Use Wilson lower, point, upper response frequencies in each price bucket.
-Six scenario combinations, not a simultaneous confidence bound or all
-possible opponent strategies. Calling frequencies not conditioned on
+Six observed-frequency scenarios plus three independent top-tail
+reference scenarios using the earlier simulation's 258/1326 five-BB
+calling width and ten-BB sensitivity widths 10%, 164/1326, 15.2%.
+For the <=2BB bucket use the observed Wilson endpoints/point in all
+families. These benchmarks reproduce the reported range widths, not
+unrecorded exact hand lists. None constitutes a simultaneous confidence
+bound or all possible opponent strategies. Calling frequencies not conditioned on
 position, prior folds or other callers; folded unknown cards are not
 explicitly inferred. No opponent can re-raise into a separate side game
 in the simplified model. For each deal, cap hero risk by largest calling
@@ -39,8 +44,10 @@ opponent, allocate eligible tiers, credit folded contributions, ties and
 uncalled return. Restrict to ordinary first-in no-limp no-raise contexts,
 reconciled pot, positive stacks, max incremental call <=10 BB, no dead
 folded commitments or sub-blind unsupported side pot. Other cases retain
-V8. Existing candidate shoves only: fold when upper MC envelope is
-negative across all six scenarios; positive/mixed retains V8. No claim
+V8. Existing candidate shoves only: compare maximum regret of shove
+(max(0,-lo)) and fold (max(0,hi)) across nine scenarios; veto if shove
+regret exceeds fold regret. This extends V8's declared decision criterion
+rather than inventing a new threshold; ties retain the existing action. No claim
 of optimality vs minraise, ICM or blind-out urgency. The 1.96 factor is
 sampling uncertainty only; model risk dominates. Runtime configured MC
 count, same seed across scenarios; CI uses 20k per case.
@@ -56,8 +63,14 @@ closed HU call/fold when both this stress family AND V8 empirical
 model agree on the sign across their sampling envelopes. No promotion
 from raw equity for a non-all-in decision. Test JJ, TT, KJ suited/
 offsuit, AQ, A2 suited/offsuit, A5s. Opening shove study tests 2,5,9
-opponents, 5 and 10 BB, using the new data-constrained ranges rather
-than claiming numerical equivalence to earlier exploratory fixed ranges.
+opponents, 5 and 10 BB, using both the new data-constrained ranges and
+the earlier width-based reference scenarios. Separate opening/threebet
+equity benchmarks use 258 and 94 combinations' probability mass with
+one to three opponents; include all suited wheel ranks A2s--A5s.
+Do not claim numerical equivalence to earlier unrecorded exact ranges.
+V9's fourbet detection includes previously executed hero raises when
+the engine journal lacks the hero, without changing V7's historical
+audit field.
 Five exact T9/A9 journal snapshots are included with effective stacks.
 Wheel evaluator regression checks ace-low straight vs higher straight,
 and confirms suited rank exceeds offsuit. No arbitrary wheel bonus.

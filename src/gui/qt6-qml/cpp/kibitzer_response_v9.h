@@ -166,7 +166,7 @@ inline Estimate simulate(const ShoveInput& in,const std::array<double,3>& q,
 }
 struct ShoveAssessment {
     bool valid=false;double lo=0,hi=0;
-    std::array<Estimate,6> scenarios{};
+    std::array<Estimate,9> scenarios{};
 };
 inline ShoveAssessment assessShove(const ShoveInput& in,int samples,uint32_t seed){
     ShoveAssessment out;if(!valid(in))return out;
@@ -179,13 +179,22 @@ inline ShoveAssessment assessShove(const ShoveInput& in,int samples,uint32_t see
     int maxPosted=0;for(auto s:in.opponents)maxPosted=std::max(maxPosted,s.committed);
     for(auto s:in.opponents)if(std::min(target,static_cast<long long>(s.committed)+s.stack)<maxPosted)return out;
     out.lo=std::numeric_limits<double>::infinity();out.hi=-out.lo;
-    for(int i=0;i<6;++i){
+    // Six observed-frequency hypotheses, plus three independent
+    // top-tail benchmarks from the controlled JJ--KJ study. The latter
+    // use its 258/1326 five-BB range width and the 10%, 164/1326,
+    // 15.2% ten-BB sensitivity widths, not new fitted constants.
+    constexpr std::array<double,3> referenceTen{{.10,164.0/1326,.152}};
+    for(int i=0;i<9;++i){
         std::array<double,3> q{};
         for(size_t k=0;k<q.size();++k){
             const auto c=shoveCounts[k];const auto f=rate(c.continued,c.observations);
             q[k]=i%3==0?f.lo:i%3==1?f.point:f.hi;
         }
-        auto x=simulate(in,q,i<3?Shape::TopTail:Shape::Power,samples,seed);
+        if(i>=6){
+            q[1]=258.0/1326;
+            q[2]=referenceTen[static_cast<size_t>(i-6)];
+        }
+        auto x=simulate(in,q,(i>=3&&i<6)?Shape::Power:Shape::TopTail,samples,seed);
         if(!x.valid)return {};
         out.scenarios[static_cast<size_t>(i)]=x;
         out.lo=std::min(out.lo,x.ev-1.96*x.se);
@@ -196,9 +205,13 @@ inline ShoveAssessment assessShove(const ShoveInput& in,int samples,uint32_t see
 inline Decision applyShove(Decision old,const ShoveAssessment& x,int a,int b){
     if(old.action!=Action::Raise||!x.valid)return old;
     if(a%13==12&&b%13==12)return old;
-    // Veto only when every tested scenario has negative chip EV.
-    // Mixed cases remain provisional, not claimed optimal.
-    return x.hi<0?Decision{Action::Fold,0,true,"v9-first-in-shove-negative-across-response-scenarios"}:old;
+    // Same declared minimax-regret criterion as V8 calls, here for
+    // shove vs fold only. No fabricated EV for a smaller raise.
+    if(std::max(0.0,-x.lo)>std::max(0.0,x.hi))
+        return {Action::Fold,0,true,x.hi<0?
+            "v9-first-in-shove-negative-across-response-scenarios":
+            "v9-first-in-shove-minimax-regret-fold"};
+    return old;
 }
 enum class FourBetRange { Tight, Broad, Polarized };
 inline bool fourBetContains(int a,int b,FourBetRange r){

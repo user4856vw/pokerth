@@ -1695,6 +1695,24 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
                     a.potBefore,a.highestBefore,a.committedBefore,a.stackBefore,a.players});
         const int priceIncreases=KibitzerStrategy::preflopPriceIncreases(fullPreflopHistory);
         preflopAudit["priceIncreases"]=priceIncreases;
+        // The local-engine journal currently records opponents, not every
+        // human GUI action. Count a prior executed hero raise once when
+        // absent, using the same-hand/street decision history. Leave V7
+        // interpretation unchanged; V9 needs actual price-increase count.
+        int v9PriceIncreases=priceIncreases;
+        const bool heroJournalled=std::any_of(fullPreflopHistory.begin(),fullPreflopHistory.end(),
+            [](const auto& a){return a.seat==0;});
+        if(!heroJournalled&&m_kibitzerHandId==hand->getMyID()){
+            for(const auto& item:m_kibitzerEvents){
+                const auto e=item.toMap();
+                if(e.value("phase").toString()==QLatin1String("Preflop")&&
+                   (e.value("action").toString()==QLatin1String("BET/RAISE")||
+                    e.value("action").toString()==QLatin1String("ALL-IN"))&&
+                   e.value("amount").toInt()>e.value("price").toInt())
+                    ++v9PriceIncreases;
+            }
+        }
+        preflopAudit["v9PriceIncreases"]=v9PriceIncreases;
         preflopAudit["conservativePotBoundValid"]=bound.valid;
         preflopAudit["conservativeEligiblePot"]=bound.valid?QVariant(bound.eligible):QVariant();
         legacy=KibitzerPreflop::choose(p);
@@ -1766,7 +1784,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     }
     if(comparable&&isPreflop&&villains.size()==1&&input.price>0&&
        (hasAllIn||input.price==input.stack)&&
-       preflopAudit.value("priceIncreases").toInt()>=3&&
+       preflopAudit.value("v9PriceIncreases").toInt()>=3&&
        (v8.action==KibitzerAutoplay::Action::Call||v8.action==KibitzerAutoplay::Action::Fold)){
         fourBetV9=KibitzerV9::fourBetCall(own0,own1,eligiblePot,input.price,m_kibitzerMonteCarloRuns,modelSeed);
         if(!empirical.valid){

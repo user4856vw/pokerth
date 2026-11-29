@@ -63,6 +63,25 @@ int main(){
             std::cout<<name<<" shove "<<depth<<"BB "<<n<<" opponents: "<<x.lo/100<<" to "<<x.hi/100<<" BB\n";
         }
     }
+    // Controlled opening/threebet strength stress: the exact previous
+    // hand lists were not stored, so reproduce the stated widths with the
+    // independent equity ranking, not old conversation numbers.
+    for(auto [name,a,b]:{std::tuple<const char*,int,int>{"QQ",10,23},{"JJ",9,22},
+        {"TT",8,21},{"AQs",12,10},{"AQo",12,23},{"AJs",12,9},{"AJo",12,22},
+        {"KQs",11,10},{"KQo",11,23},{"KJs",11,9},{"KJo",11,22},
+        {"QJs",10,9},{"QJo",10,22},{"A2s",12,0},{"A2o",12,13},
+        {"A3s",12,1},{"A4s",12,2},{"A5s",12,3}}){
+        for(int width:{258,94})for(int count:{1,2,3}){
+            Board b0{};auto range=KibitzerOpponent::uniform(a,b,b0,0);
+            for(auto& c:range)c.weight=continueProbability(c.a,c.b,width/1326.0,Shape::TopTail);
+            assert(KibitzerOpponent::normalize(range));
+            const auto e=KibitzerOpponent::monteCarlo(a,b,b0,0,
+                std::vector<Range>(static_cast<size_t>(count),range),N,Seed);
+            assert(e.valid);
+            std::cout<<name<<" reference "<<width<<"/1326 "<<count<<" opponents equity "<<e.equity
+                     <<" SE "<<e.standardError<<"\n";
+        }
+    }
     // Five real V8 shove snapshots. Public seat stacks at response time
     // reconstructed from the complete journal; no actual outcomes used.
     const ShoveInput t9short{34,7,1280,1920,0,3950,{{6,640,16228},{9,1280,27902}},{}};
@@ -80,12 +99,21 @@ int main(){
     ShoveAssessment neg;neg.valid=true;neg.lo=-100;neg.hi=-10;
     assert(applyShove(shove,neg,8,7).action==Action::Fold);
     assert(applyShove(shove,neg,12,25).action==Action::Raise);
+    neg.lo=-100;neg.hi=40;
+    assert(applyShove(shove,neg,8,7).action==Action::Fold);
+    neg.hi=140;
+    assert(applyShove(shove,neg,8,7).action==Action::Raise);
+    auto kjEarly=assessShove(firstIn(11,22,10,9),N,Seed);
+    assert(applyShove({Action::Raise,1000,true,"old"},kjEarly,11,22).action==Action::Fold);
+    auto kjLate=assessShove(firstIn(11,22,10,2),N,Seed);
+    assert(applyShove({Action::Raise,1000,true,"old"},kjLate,11,22).action==Action::Raise);
     // Terminal river candidates: exact, response uncertainty and re-raise
     // stress; synthetic positive/negative policy branch tests.
     Board river{{28,48,18,11,0}};
     auto small=riverProbe(37,35,river,1,{},100,3000,1000);
     auto half=riverProbe(37,35,river,1,{},100,3000,1500);
-    assert(small.valid&&half.valid);
+    assert(small.valid&&half.valid&&half.lo>0&&small.lo<0);
+    assert(applyRiver({Action::Check,0,true,"old"},small,half).amount==1500);
     std::cout<<"KJs two-pair river probe: third "<<small.lo<<".."<<small.hi<<" half "<<half.lo<<".."<<half.hi<<"\n";
     Decision check{Action::Check,0,true,"old"};
     assert(applyRiver(check,{true,100,10,20},{true,150,5,30}).amount==100);
