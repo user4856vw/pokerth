@@ -2,7 +2,7 @@ name: Kibitzer AUTO TEST policy checks
 
 on:
   push:
-    branches: [feature/kibitzer-eat-own-food-loop, experiment/kibitzer-preflop-ranges-v4, experiment/kibitzer-evidence-corpus-v5, experiment/kibitzer-strategy-p0-v6, experiment/kibitzer-strategy-p0-v7, experiment/kibitzer-strategy-p0-v8, feature/kibitzer-date-range-export, experiment/kibitzer-strategy-p0-v9]
+    branches: [feature/kibitzer-eat-own-food-loop, experiment/kibitzer-preflop-ranges-v4, experiment/kibitzer-evidence-corpus-v5, experiment/kibitzer-strategy-p0-v6, experiment/kibitzer-strategy-p0-v7, experiment/kibitzer-strategy-p0-v8, feature/kibitzer-date-range-export, experiment/kibitzer-strategy-p0-v9, experiment/kibitzer-strategy-p0-v10]
   pull_request:
     branches: [pokerth-trainer-v3, feature/kibitzer-eat-own-food-loop, experiment/kibitzer-preflop-ranges-v4, experiment/kibitzer-evidence-corpus-v5]
 
@@ -51,6 +51,16 @@ jobs:
             tests/kibitzer/test_response_v9.cpp src/engine/local_engine/handevaluator.cpp \
             -o /tmp/kibitzer-v9
           /tmp/kibitzer-v9
+
+      - name: V10 consistency regressions and proactive audit tests
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_consistency_v10.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v10
+          /tmp/kibitzer-v10
+          python3 -m unittest discover -s tests/kibitzer -p test_proactive_audit.py -v
 
   export-range:
     runs-on: ubuntu-24.04

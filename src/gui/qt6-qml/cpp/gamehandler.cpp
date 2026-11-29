@@ -22,6 +22,7 @@
 #include "kibitzer_strategy_p0.h"
 #include "kibitzer_empirical_model.h"
 #include "kibitzer_response_v9.h"
+#include "kibitzer_consistency_v10.h"
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
@@ -1813,6 +1814,20 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         }
     }
 
+    const auto v9=d;
+    KibitzerV10::RiverStress cappedRiverV10;
+    if(comparable&&!isPreflop&&villains.size()==1&&!sidePotUncertain){
+        // Apply only to the same candidate actually evaluated by the probe.
+        if(d.amount==legacy.amount)
+            d=KibitzerV10::suppressUnsupportedTurnBet(d,visibleCount,input.price,responseProbe);
+        if(visibleCount==5&&input.price>0&&hasAllIn&&d.action==KibitzerAutoplay::Action::Fold&&
+           v7.action==KibitzerAutoplay::Action::Call){
+            cappedRiverV10=KibitzerV10::riverStress(own0,own1,visibleBoard,villains.front(),
+                actions,evidenceBB,eligiblePot,input.price,empirical);
+            d=KibitzerV10::reconsiderRiver(d,v7,input.price,cappedRiverV10);
+        }
+    }
+
     // Only near-pure reference actions are comparable as a categorical
     // disagreement. A mixed strategy is recorded as mixed, not an error.
     if (isPreflop) {
@@ -1903,17 +1918,29 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     };
     const QVariantMap responseV9{
         {"v8Action",actionText(v8.action)},{"v8Reason",QString::fromLatin1(v8.reason)},
-        {"v8Amount",v8.amount},{"changed",d.action!=v8.action||d.amount!=v8.amount},
+        {"v8Amount",v8.amount},{"changed",v9.action!=v8.action||v9.amount!=v8.amount},
         {"shove",QVariantMap{{"valid",shoveV9.valid},{"lo",shoveV9.valid?QVariant(shoveV9.lo):QVariant()},
             {"hi",shoveV9.valid?QVariant(shoveV9.hi):QVariant()},{"scenarios",shoveScenarios}}},
         {"closedFourBet",QVariantMap{{"valid",fourBetV9.valid},{"lo",fourBetV9.valid?QVariant(fourBetV9.lo):QVariant()},
             {"hi",fourBetV9.valid?QVariant(fourBetV9.hi):QVariant()},{"scenarios",fourBetScenarios}}},
         {"riverThird",riverAudit(thirdV9)},{"riverHalf",riverAudit(halfV9)}
     };
+    const QVariantMap consistencyV10{
+        {"v9Action",actionText(v9.action)},{"v9Reason",QString::fromLatin1(v9.reason)},
+        {"v9Amount",v9.amount},{"changed",d.action!=v9.action||d.amount!=v9.amount},
+        {"cappedRiver",QVariantMap{{"valid",cappedRiverV10.valid},
+            {"priorPowerEV",cappedRiverV10.valid?QVariant(cappedRiverV10.priorPowerEV):QVariant()},
+            {"priorTailEV",cappedRiverV10.valid?QVariant(cappedRiverV10.priorTailEV):QVariant()},
+            {"lo",cappedRiverV10.valid?QVariant(cappedRiverV10.lo):QVariant()},
+            {"hi",cappedRiverV10.valid?QVariant(cappedRiverV10.hi):QVariant()},
+            {"regretCall",cappedRiverV10.valid?QVariant(cappedRiverV10.regretCall):QVariant()},
+            {"regretFold",cappedRiverV10.valid?QVariant(cappedRiverV10.regretFold):QVariant()}}}
+    };
     const QVariantMap strategyAudit{
         {"modelVersion",QStringLiteral("public-action-likelihood-provisional-v1")},
         {"empiricalV8",empiricalAudit},
         {"responseV9",responseV9},
+        {"consistencyV10",consistencyV10},
         {"valid",inferred.valid},{"manualRange",manualRange},
         {"legacyChoiceOnCorrectedState",actionText(legacy.action)},
         {"legacyReason",QString::fromLatin1(legacy.reason)},{"legacyAmount",legacy.amount},
@@ -1936,7 +1963,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     };
     m_kibitzerAutoSnapshot = advice;
     m_kibitzerAutoMetadata = QVariantMap{
-        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v9-response-ev")},
+        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v10-consistency")},
         {QStringLiteral("choice"), move},
         {QStringLiteral("reason"), QString::fromLatin1(d.reason)},
         {QStringLiteral("provisional"), d.provisional},
