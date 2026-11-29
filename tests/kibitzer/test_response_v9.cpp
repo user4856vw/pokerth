@@ -12,10 +12,6 @@ static ShoveInput firstIn(int a,int b,int depth,int count){
         depth*100-(i==0?50:i==1?100:0)});
     return s;
 }
-static void print(const char* label,const ShoveAssessment& x){
-    assert(x.valid);
-    std::cout<<label<<" EV envelope "<<x.lo/100<<" to "<<x.hi/100<<" BB\n";
-}
 int main(){
     assert(shoveCounts[0].continued==11&&shoveCounts[2].observations==58);
     assert(shoveBucket(200,100)==0&&shoveBucket(201,100)==1&&shoveBucket(501,100)==2);
