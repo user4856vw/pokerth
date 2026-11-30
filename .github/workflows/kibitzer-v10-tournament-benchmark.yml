@@ -1,0 +1,60 @@
+name: V10 paired tournament experiment
+on:
+  push:
+    branches: [experiment/kibitzer-v10-tournament-benchmark]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native policies and AI4 experiment
+        run: |
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v10_tournaments.cpp \
+            src/engine/local_engine/aiengine4.cpp src/engine/local_engine/equitycalculator.cpp \
+            src/engine/local_engine/holecardsrange.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/benchmark
+      - name: Run predetermined paired seeds
+        run: |
+          set -o pipefail
+          /tmp/benchmark $(( ${{ matrix.shard }} * 64 )) 64 | tee results.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-${{ matrix.shard }}
+          path: results.csv
+  aggregate:
+    runs-on: ubuntu-latest
+    needs: benchmark
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: paired-*
+          path: results
+      - name: Paired statistical analysis
+        run: |
+          python3 - <<'PY'
+          import csv,glob,math,statistics
+          rows=[r for f in glob.glob('results/**/results.csv',recursive=True) for r in csv.DictReader(open(f))]
+          assert len(rows)==1024 and len({r['seed'] for r in rows})==1024
+          def report(name,fn):
+              a=[fn(int(r['place9'])) for r in rows];b=[fn(int(r['place10'])) for r in rows]
+              d=[y-x for x,y in zip(a,b)];m=statistics.mean(d);se=statistics.stdev(d)/math.sqrt(len(d))
+              print(name,'V9',statistics.mean(a),'V10',statistics.mean(b),'delta',m,'99.73% CI',m-3*se,m+3*se)
+          report('win',lambda x:int(x==1))
+          report('top3',lambda x:int(x<=3))
+          report('bottom3',lambda x:int(x>=8))
+          report('rank',lambda x:x)
+          for v in (9,10):
+              print('V'+str(v),'distribution',[sum(int(r['place'+str(v)])==p for r in rows) for p in range(1,11)],
+              'hands',sum(int(r['hands'+str(v)]) for r in rows),
+              'BB/100',100*sum(float(r['bb'+str(v)]) for r in rows)/sum(int(r['hands'+str(v)]) for r in rows))
+          print('turn vetoes',sum(int(r['turn10']) for r in rows),'river calls',sum(int(r['river10']) for r in rows))
+          PY
