@@ -131,7 +131,8 @@ int main(int argc,char** argv){
             showdown=t.p[0].live&&t.live()>1;
             allIn=t.p[0].cash==0;
             t.settle();ev=double(t.p[0].cash-before)/t.bb;
-            if(ev<-(s.depth-1)||ev>s.depth+0.5)throw std::runtime_error("invalid HU payoff");
+            // Maximum win vs fold includes the hero's sunk BB and dead SB.
+            if(ev<-(s.depth-1)||ev>s.depth+1.5)throw std::runtime_error("invalid HU payoff");
         }
         // Baseline raise: abstain, zero policy delta, not zero call EV.
         std::cout<<index<<','<<split<<','<<run<<','<<seed<<','<<s.rank<<','<<s.depth<<','

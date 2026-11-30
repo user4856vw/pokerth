@@ -2,6 +2,9 @@ name: Short-stack BB defence high-resolution validation
 on:
   push:
     branches: [experiment/kibitzer-short-stack-bb-benchmark]
+concurrency:
+  group: short-stack-bb-validation
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -45,7 +48,9 @@ jobs:
           pattern: bb-*
           path: results
       - name: Prespecified policy validation and depth analysis
-        run: python3 scripts/kibitzer_short_stack_bb_report.py | tee report.txt
+        run: |
+          set -o pipefail
+          python3 scripts/kibitzer_short_stack_bb_report.py | tee report.txt
       - uses: actions/upload-artifact@v4
         with:
           name: bb-validation-summary

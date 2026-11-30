@@ -25,6 +25,7 @@ def stat(x):
 # and every state contributes equal weight (including no-op actions).
 # Conditional call EV is a different estimand: use pooled fold outcomes.
 def policy_test(name,selector):
+    endpoints=[]
     for split in (0,1):
         for profile in (0,1,2):
             strata=[rr for k,rr in groups.items() if k[:2]==(split,profile) and selector(*k[2:])]
@@ -34,13 +35,17 @@ def policy_test(name,selector):
             means=[stat([r['ev'] if r['fold'] else 0. for r in rr]) for rr in strata]
             mean=sum(m[0]*m[1] for m in means)/n
             se=math.sqrt(sum((m[0]*m[2]/n)**2 for m in means))
+            endpoints.append((split,profile,mean-3*se))
             print('POLICY',name,'split',split,'profile',profile,'states',n,'overrides',len(x),
                 'delta_per_state',mean,'se',se,'lo3',mean-3*se,'hi3',mean+3*se,
                 'conditional_call',stat(x))
+    return endpoints
 # Primary: chosen from previous experiment, not from this data.
 # This is a fixed policy test over the specified grid, not a proof of
 # positive EV at every individual depth or against every opponent.
-policy_test('PRIMARY_A8s_A9s_5_10BB_2_2p5open',lambda r,d,o:r in (6,7) and 5<=d<=10 and o in (4,5))
+primary=policy_test('PRIMARY_A8s_A9s_5_10BB_2_2p5open',lambda r,d,o:r in (6,7) and 5<=d<=10 and o in (4,5))
+assert len(primary)==5
+print('PRIMARY_AGGREGATE_GATE', 'PASS' if all(lo>0 for _,_,lo in primary) else 'NOT_MET')
 # Predeclared negative / boundary comparisons, exploratory not used to
 # silently expand the primary policy after seeing validation data.
 policy_test('LOWER_ACE_A6s_A7s',lambda r,d,o:r in (4,5) and d<=10 and o in (4,5))
