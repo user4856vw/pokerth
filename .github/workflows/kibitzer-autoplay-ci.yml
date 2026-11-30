@@ -2,7 +2,7 @@ name: Kibitzer AUTO TEST policy checks
 
 on:
   push:
-    branches: [feature/kibitzer-eat-own-food-loop, experiment/kibitzer-preflop-ranges-v4, experiment/kibitzer-evidence-corpus-v5, experiment/kibitzer-strategy-p0-v6, experiment/kibitzer-strategy-p0-v7, experiment/kibitzer-strategy-p0-v8, feature/kibitzer-date-range-export, experiment/kibitzer-strategy-p0-v9, experiment/kibitzer-strategy-p0-v10]
+    branches: [feature/kibitzer-eat-own-food-loop, experiment/kibitzer-preflop-ranges-v4, experiment/kibitzer-evidence-corpus-v5, experiment/kibitzer-strategy-p0-v6, experiment/kibitzer-strategy-p0-v7, experiment/kibitzer-strategy-p0-v8, feature/kibitzer-date-range-export, experiment/kibitzer-strategy-p0-v9, experiment/kibitzer-strategy-p0-v10, experiment/kibitzer-strategy-p0-v11-bb]
   pull_request:
     branches: [pokerth-trainer-v3, feature/kibitzer-eat-own-food-loop, experiment/kibitzer-preflop-ranges-v4, experiment/kibitzer-evidence-corpus-v5]
 
@@ -61,6 +61,14 @@ jobs:
             -o /tmp/kibitzer-v10
           /tmp/kibitzer-v10
           python3 -m unittest discover -s tests/kibitzer -p test_proactive_audit.py -v
+
+      - name: V11 experimental BB defence regressions
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_bb_defense_v11.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v11
+          /tmp/kibitzer-v11
 
   export-range:
     runs-on: ubuntu-24.04

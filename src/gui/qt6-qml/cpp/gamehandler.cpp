@@ -24,6 +24,7 @@
 #include "kibitzer_response_v9.h"
 #include "kibitzer_consistency_v10.h"
 #include "kibitzer_call_shadow_v10.h"
+#include "kibitzer_bb_defense_v11.h"
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
@@ -1842,6 +1843,24 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
             preflopAudit.value("heroCommitted").toInt(),input.stack,input.price,responseSeats);
     }
 
+    const auto v10=d;
+    KibitzerV11::BBInput bbV11;
+    const char* bbV11Eligibility="not-preflop";
+    if(isPreflop){
+        bbV11.a=own0;bbV11.b=own1;bbV11.bb=evidenceBB;bbV11.pot=input.pot;
+        bbV11.committed=preflopAudit.value("heroCommitted").toInt();
+        bbV11.stack=input.stack;bbV11.price=input.price;
+        bbV11.playersAlive=preflopAudit.value("playersAlive").toInt();
+        bbV11.button=preflopAudit.value("positionButton").toInt();
+        bbV11.dealer=preflopAudit.value("dealerSeat",-1).toInt();
+        bbV11.comparable=comparable;bbV11.sidePot=sidePotUncertain;bbV11.allIn=hasAllIn;
+        bbV11.previousRaise=preflopAudit.value("heroPreviouslyRaised").toBool();
+        bbV11.opponents=responseSeats;bbV11.commitments=currentCommitments;
+        bbV11.history=fullJournal;
+        bbV11Eligibility=KibitzerV11::eligibility(bbV11);
+        d=KibitzerV11::apply(v10,legacy,v7,bbV11);
+    }
+
     // Only near-pure reference actions are comparable as a categorical
     // disagreement. A mixed strategy is recorded as mixed, not an error.
     if (isPreflop) {
@@ -1941,7 +1960,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     };
     const QVariantMap consistencyV10{
         {"v9Action",actionText(v9.action)},{"v9Reason",QString::fromLatin1(v9.reason)},
-        {"v9Amount",v9.amount},{"changed",d.action!=v9.action||d.amount!=v9.amount},
+        {"v9Amount",v9.amount},{"changed",v10.action!=v9.action||v10.amount!=v9.amount},
         {"callShadow",QVariantMap{{"valid",callShadowV10.valid},
             {"source",QStringLiteral("ace-call-simulation-nov29-bb-grid-v1")},
             {"exactDepth",callShadowV10.exactDepth},
@@ -1966,6 +1985,11 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         {"empiricalV8",empiricalAudit},
         {"responseV9",responseV9},
         {"consistencyV10",consistencyV10},
+        {"bbDefenseV11",QVariantMap{
+            {"source",QStringLiteral("short-stack-bb-run-46387398593-minraise-subgroup")},
+            {"eligibility",QString::fromLatin1(bbV11Eligibility)},
+            {"v10Action",actionText(v10.action)},{"v10Reason",QString::fromLatin1(v10.reason)},
+            {"v10Amount",v10.amount},{"changed",d.action!=v10.action||d.amount!=v10.amount}}},
         {"valid",inferred.valid},{"manualRange",manualRange},
         {"legacyChoiceOnCorrectedState",actionText(legacy.action)},
         {"legacyReason",QString::fromLatin1(legacy.reason)},{"legacyAmount",legacy.amount},
@@ -1988,7 +2012,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     };
     m_kibitzerAutoSnapshot = advice;
     m_kibitzerAutoMetadata = QVariantMap{
-        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v10-consistency")},
+        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v11-experimental-bb-defense")},
         {QStringLiteral("choice"), move},
         {QStringLiteral("reason"), QString::fromLatin1(d.reason)},
         {QStringLiteral("provisional"), d.provisional},
