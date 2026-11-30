@@ -24,7 +24,7 @@ struct Table{
     std::array<Player,10> p;std::array<int,52> deck;
     Board board;std::vector<Observation> hist;
     int dealer=0,sb=1,bbi=2,bb=20,street=0,high=0,inc=20,hand=0;
-    uint32_t seed;bool v10;Result result;
+    uint32_t seed;bool v10;Result result;int expectedChips=50000;
     Table(uint32_t s,bool v):seed(s),v10(v){}
     int pot()const{int x=0;for(auto q:p)x+=q.total;return x;}
     int alive()const{int x=0;for(auto q:p)x+=q.cash+q.total>0;return x;}
@@ -182,7 +182,7 @@ struct Table{
             }
         }
         int sum=0;for(auto& q:p){q.total=q.set=0;sum+=q.cash;}
-        if(sum!=50000)throw std::runtime_error("chip conservation");
+        if(sum!=expectedChips)throw std::runtime_error("chip conservation");
     }
     Result run(){
         botRng.seed(seed^0x9e3779b9U);
