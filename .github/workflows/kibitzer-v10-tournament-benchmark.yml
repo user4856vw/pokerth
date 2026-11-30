@@ -2,6 +2,9 @@ name: V10 paired tournament experiment
 on:
   push:
     branches: [experiment/kibitzer-v10-tournament-benchmark]
+concurrency:
+  group: v10-paired-tournament-benchmark
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -23,8 +26,22 @@ jobs:
             -o /tmp/benchmark
       - name: Run predetermined paired seeds
         run: |
-          set -o pipefail
-          /tmp/benchmark $(( ${{ matrix.shard }} * 64 )) 64 | tee results.csv
+          python3 - <<'PY'
+          import subprocess,csv,sys
+          start=${{ matrix.shard }}*64
+          with open('results.csv','w',newline='') as f:
+              out=csv.writer(f)
+              out.writerow(['seed','place9','place10','hands9','hands10','bb9','bb10','turn10','river10'])
+              for i in range(start,start+64):
+                  a,b=[subprocess.check_output(['/tmp/benchmark',str(i),str(v)],text=True).strip().split(',') for v in (9,10)]
+                  assert len(a)==len(b)==6 and a[0]==b[0]
+                  row=[a[0],a[1],b[1],a[2],b[2],a[3],b[3],b[4],b[5]]
+                  # With no V10 intervention, the paired trajectory must be identical.
+                  if int(b[4])+int(b[5])==0:
+                      assert a[1:4]==b[1:4], (a,b)
+                  out.writerow(row);f.flush()
+                  print(','.join(row),flush=True)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

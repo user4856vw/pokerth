@@ -212,12 +212,12 @@ struct Table{
     }
 };
 int main(int argc,char** argv){
-    int first=argc>1?std::stoi(argv[1]):0,n=argc>2?std::stoi(argv[2]):1;
+    // One arm, one seed, fresh process: AI4's thread-local equity RNG
+    // starts from the same deterministic Tools seed in each paired arm.
+    if(argc!=3)return 2;
+    uint32_t s=20261130U+uint32_t(std::stoul(argv[1]));
+    int version=std::stoi(argv[2]);if(version!=9&&version!=10)return 2;
     HandEvaluator::init();
-    std::cout<<"seed,place9,place10,hands9,hands10,bb9,bb10,turn10,river10\n";
-    for(int i=first;i<first+n;++i){
-        uint32_t s=20261130U+uint32_t(i);Table a(s,false),b(s,true);
-        auto x=a.run(),y=b.run();
-        std::cout<<s<<","<<x.place<<","<<y.place<<","<<x.hands<<","<<y.hands<<","<<x.bb<<","<<y.bb<<","<<y.turn<<","<<y.river<<"\n"<<std::flush;
-    }
+    Table a(s,version==10);auto x=a.run();
+    std::cout<<s<<","<<x.place<<","<<x.hands<<","<<x.bb<<","<<x.turn<<","<<x.river<<"\n";
 }
