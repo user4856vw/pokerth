@@ -25,6 +25,7 @@ struct RiverStress{
     bool valid=false;
     double priorPowerEV=0,priorTailEV=0,lo=0,hi=0;
     double regretCall=0,regretFold=0;
+    bool eligibleForOverride=false;
 };
 // Stress the assumption that a capped all-in of <= half pot must be
 // strongly value-selective. Half pot is the larger of the two studied
@@ -49,10 +50,14 @@ inline RiverStress riverStress(int a,int b,const Board& board,int villain,
             if(KibitzerOpponent::aggression(o)){++riverActions;last=&o;}
         }else prior.push_back(o);
     }
-    if(!last||riverActions!=1||last->action!=6||last->highestBefore!=0||
-       last->committedBefore!=0||last->paid!=last->stackBefore||
+    if(!last||riverActions!=1||(last->action!=4&&last->action!=6)||
+       last->highestBefore!=0||last->committedBefore!=0||
        last->paid!=price||last->potBefore!=pot-price||
-       2LL*price>last->potBefore||last->players!=2)return x;
+       last->paid>last->stackBefore||last->players!=2)return x;
+    // Compute diagnostic stress for all reconciled first HU river bets.
+    // Live intervention remains limited to the V10 capped-bet scope.
+    x.eligibleForOverride=last->action==6&&last->paid==last->stackBefore&&
+        2LL*price<=last->potBefore;
     auto eq=[&](Shape s,double& ev){
         auto r=KibitzerEmpirical::posterior(a,b,board,5,villain,prior,bb,s);
         if(r.informative==0||r.range.empty())return false;
@@ -68,12 +73,12 @@ inline RiverStress riverStress(int a,int b,const Board& board,int villain,
     x.valid=true;return x;
 }
 // Only reconsider an actual V7 call vetoed by V8/V9, not arbitrary
-// chart folds. Minimax-regret criterion inherited from V8. Require
-// agreement of the two prior-only stress variants before promoting a
-// call; do not let a single optimistic hypothesis override the veto.
+// chart folds. Apply the same minimax-regret criterion as V8 to the
+// expanded envelope; no additional unanimity requirement. Ties retain V9.
+// The prior-only endpoints are model sensitivities, not empirical bounds.
 inline Decision reconsiderRiver(Decision d,Decision v7,int price,const RiverStress& x){
     if(d.action==Action::Fold&&v7.action==Action::Call&&price>0&&x.valid&&
-       x.priorPowerEV>0&&x.priorTailEV>0&&x.regretFold>x.regretCall)
+       x.eligibleForOverride&&x.regretFold>x.regretCall)
         return {Action::Call,price,true,"v10-stack-capped-river-range-stress-call"};
     return d;
 }

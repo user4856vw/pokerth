@@ -23,6 +23,7 @@
 #include "kibitzer_empirical_model.h"
 #include "kibitzer_response_v9.h"
 #include "kibitzer_consistency_v10.h"
+#include "kibitzer_call_shadow_v10.h"
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
@@ -1820,12 +1821,25 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         // Apply only to the same candidate actually evaluated by the probe.
         if(d.amount==legacy.amount)
             d=KibitzerV10::suppressUnsupportedTurnBet(d,visibleCount,input.price,responseProbe);
-        if(visibleCount==5&&input.price>0&&hasAllIn&&d.action==KibitzerAutoplay::Action::Fold&&
+        if(visibleCount==5&&input.price>0&&d.action==KibitzerAutoplay::Action::Fold&&
            v7.action==KibitzerAutoplay::Action::Call){
             cappedRiverV10=KibitzerV10::riverStress(own0,own1,visibleBoard,villains.front(),
                 actions,evidenceBB,eligiblePot,input.price,empirical);
-            d=KibitzerV10::reconsiderRiver(d,v7,input.price,cappedRiverV10);
+            if(hasAllIn)
+                d=KibitzerV10::reconsiderRiver(d,v7,input.price,cappedRiverV10);
         }
+    }
+
+    // Shadow only: compare tested BB geometry and stack grid. No assignment to d.
+    KibitzerV10::CallReference callShadowV10;
+    if(comparable&&isPreflop&&!sidePotUncertain&&!hasAllIn&&
+       preflopAudit.value("positionButton").toInt()==3&& // engine BB button
+       preflopAudit.value("priceIncreases").toInt()==1&&
+       !preflopAudit.value("heroPreviouslyRaised").toBool()&&
+       input.price>0&&(d.action==KibitzerAutoplay::Action::Fold||
+                      d.action==KibitzerAutoplay::Action::Call)){
+        callShadowV10=KibitzerV10::callReference(own0,own1,evidenceBB,input.pot,
+            preflopAudit.value("heroCommitted").toInt(),input.stack,input.price,responseSeats);
     }
 
     // Only near-pure reference actions are comparable as a categorical
@@ -1928,7 +1942,18 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     const QVariantMap consistencyV10{
         {"v9Action",actionText(v9.action)},{"v9Reason",QString::fromLatin1(v9.reason)},
         {"v9Amount",v9.amount},{"changed",d.action!=v9.action||d.amount!=v9.amount},
+        {"callShadow",QVariantMap{{"valid",callShadowV10.valid},
+            {"source",QStringLiteral("ace-call-simulation-nov29-bb-grid-v1")},
+            {"exactDepth",callShadowV10.exactDepth},
+            {"depthLow",callShadowV10.valid?QVariant(callShadowV10.depthLow):QVariant()},
+            {"depthHigh",callShadowV10.valid?QVariant(callShadowV10.depthHigh):QVariant()},
+            {"effectiveMinBB",callShadowV10.valid?QVariant(callShadowV10.effectiveMin):QVariant()},
+            {"effectiveMaxBB",callShadowV10.valid?QVariant(callShadowV10.effectiveMax):QVariant()},
+            {"referenceLoBB",callShadowV10.valid?QVariant(callShadowV10.lo):QVariant()},
+            {"referenceHiBB",callShadowV10.valid?QVariant(callShadowV10.hi):QVariant()},
+            {"referenceVerdict",QString::fromLatin1(KibitzerV10::referenceVerdict(callShadowV10))}}},
         {"cappedRiver",QVariantMap{{"valid",cappedRiverV10.valid},
+            {"eligibleForOverride",cappedRiverV10.eligibleForOverride},
             {"priorPowerEV",cappedRiverV10.valid?QVariant(cappedRiverV10.priorPowerEV):QVariant()},
             {"priorTailEV",cappedRiverV10.valid?QVariant(cappedRiverV10.priorTailEV):QVariant()},
             {"lo",cappedRiverV10.valid?QVariant(cappedRiverV10.lo):QVariant()},
