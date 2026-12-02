@@ -62,7 +62,7 @@ inline const char* eligibility(const Input& x){
     return "eligible";
 }
 inline Decision apply(Decision d,const Input& x){
-    if(d.action==Action::Call&&d.amount==x.price&&std::string_view(eligibility(x))=="eligible")
+    if(d.action==Action::Call&&d.amount==x.price&&std::string_view(KibitzerV115::eligibility(x))=="eligible")
         return {Action::Fold,0,true,"v11.5-validated-expensive-fourbet-ato-kqo-fold"};
     return d;
 }
