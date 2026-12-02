@@ -25,6 +25,7 @@
 #include "kibitzer_consistency_v10.h"
 #include "kibitzer_call_shadow_v10.h"
 #include "kibitzer_bb_defense_v11.h"
+#include "kibitzer_fourbet_v115.h"
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
@@ -1861,6 +1862,13 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         d=KibitzerV11::apply(v10,legacy,v7,bbV11);
     }
 
+    const auto v11=d;
+    const char* fourBetV115Eligibility="not-preflop";
+    if(isPreflop){
+        fourBetV115Eligibility=KibitzerV115::eligibility(bbV11);
+        d=KibitzerV115::apply(v11,bbV11);
+    }
+
     // Only near-pure reference actions are comparable as a categorical
     // disagreement. A mixed strategy is recorded as mixed, not an error.
     if (isPreflop) {
@@ -1989,7 +1997,12 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
             {"source",QStringLiteral("short-stack-bb-run-46387398593-minraise-subgroup")},
             {"eligibility",QString::fromLatin1(bbV11Eligibility)},
             {"v10Action",actionText(v10.action)},{"v10Reason",QString::fromLatin1(v10.reason)},
-            {"v10Amount",v10.amount},{"changed",d.action!=v10.action||d.amount!=v10.amount}}},
+            {"v10Amount",v10.amount},{"changed",v11.action!=v10.action||v11.amount!=v10.amount}}},
+        {"fourBetV115",QVariantMap{
+            {"source",QStringLiteral("expensive-fourbet-holdout-46828165208")},
+            {"eligibility",QString::fromLatin1(fourBetV115Eligibility)},
+            {"v11Action",actionText(v11.action)},{"v11Reason",QString::fromLatin1(v11.reason)},
+            {"v11Amount",v11.amount},{"changed",d.action!=v11.action||d.amount!=v11.amount}}},
         {"valid",inferred.valid},{"manualRange",manualRange},
         {"legacyChoiceOnCorrectedState",actionText(legacy.action)},
         {"legacyReason",QString::fromLatin1(legacy.reason)},{"legacyAmount",legacy.amount},
@@ -2012,7 +2025,7 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     };
     m_kibitzerAutoSnapshot = advice;
     m_kibitzerAutoMetadata = QVariantMap{
-        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v11-experimental-bb-defense")},
+        {QStringLiteral("policyVersion"), QStringLiteral("kibitzer-autoplay-v11.5-expensive-fourbet")},
         {QStringLiteral("choice"), move},
         {QStringLiteral("reason"), QString::fromLatin1(d.reason)},
         {QStringLiteral("provisional"), d.provisional},
