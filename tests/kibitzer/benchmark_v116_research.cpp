@@ -1,0 +1,447 @@
+// Standalone tournament experiment, not the Android game-state adapter.
+// Actual PokerTH AI4 and V9/V10 policy headers. Deterministic test RNG only.
+#include "kibitzer_fourbet_v115.h"
+#include "kibitzer_consistency_v10.h"
+#include <iomanip>
+#include <sstream>
+#include <fstream>
+#include "kibitzer_aggression_logic.h"
+#include "aiengine4.h"
+#include "equitycalculator.h"
+#include "tools.h"
+#include <cassert>
+#include <iostream>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+using namespace KibitzerAutoplay;
+using KibitzerBoard::Board;
+using KibitzerOpponent::Observation;
+static std::mt19937 botRng;
+void Tools::GetRand(int lo,int hi,unsigned n,int* out){
+    std::uniform_int_distribution<int> d(lo,hi);for(unsigned i=0;i<n;++i)out[i]=d(botRng);
+}
+void Tools::ShuffleArrayNonDeterministic(int* a,unsigned n){std::shuffle(a,a+n,botRng);}
+struct Player{int cash=5000,set=0,total=0,action=0,actedAt=-1;bool live=true,raised=false,paidRiver=false;};
+struct Result{int place=0,hands=0,turn=0,river=0,bbV11=0,fourEligible=0,fourVeto=0,decisions=0;double bb=0;};
+struct Table{
+    std::array<Player,10> p;std::array<int,52> deck;
+    Board board;std::vector<Observation> hist;
+    int dealer=0,sb=1,bbi=2,bb=20,street=0,high=0,inc=20,hand=0;
+    uint32_t seed;bool v10=true;int version;Result result;int expectedChips=50000;
+    Decision lastLegacy{Action::Fold,0,true,"uninitialized"},lastV7=lastLegacy;
+    bool logging=true;
+    bool forcePending=false,checkRaisePending=false;
+    Decision forced{Action::Check,0,true,"counterfactual"};
+    // Serialize only cards actually visible at the decision, not the
+    // true villain holding or future community cards. Ledger is public.
+    void snapshot(int kind,const Decision& d,const Board& bd,int ordinal)const{
+        std::cerr<<"S "<<seed<<' '<<hand<<' '<<ordinal<<' '<<kind<<' '<<street<<' '<<bb<<' '<<dealer<<' '<<sb<<' '<<bbi<<' '<<high<<' '<<inc
+            <<' '<<deck[0]<<' '<<deck[1];
+        for(int c:bd)std::cerr<<' '<<c;
+        for(auto q:p)std::cerr<<' '<<q.cash<<' '<<q.set<<' '<<q.total<<' '<<q.action<<' '<<q.actedAt
+            <<' '<<q.live<<' '<<q.raised<<' '<<q.paidRiver;
+        std::cerr<<' '<<hist.size();
+        for(auto o:hist)std::cerr<<' '<<o.seat<<' '<<o.street<<' '<<o.action<<' '<<o.paid<<' '<<o.potBefore
+            <<' '<<o.highestBefore<<' '<<o.committedBefore<<' '<<o.stackBefore<<' '<<o.players;
+        std::cerr<<' '<<static_cast<int>(d.action)<<' '<<d.amount<<'\n';
+    }
+    Table(uint32_t s,int v):seed(s),version(v){}
+    int pot()const{int x=0;for(auto q:p)x+=q.total;return x;}
+    int alive()const{int x=0;for(auto q:p)x+=q.cash+q.total>0;return x;}
+    int live()const{int x=0;for(auto q:p)x+=q.live;return x;}
+    int next(int i)const{for(int j=1;j<=10;++j){int k=(i+j)%10;if(p[k].cash+p[k].total>0)return k;}throw std::runtime_error("no seat");}
+    int role(int i)const{int k=dealer,r=0;while(k!=i){k=next(k);++r;if(r>9)throw std::runtime_error("role");}return r;}
+    void pay(int i,int n){auto& q=p[i];if(n<0||n>q.cash)throw std::runtime_error("illegal debit");q.cash-=n;q.set+=n;q.total+=n;}
+    bool canRaise(int i)const{
+        auto q=p[i];if(q.cash<=high-q.set)return false;
+        int other=0;for(int j=0;j<10;++j)if(j!=i&&p[j].live&&p[j].cash>0)++other;
+        return other>0&&(q.actedAt<0||high-q.actedAt>=inc);
+    }
+    int price(int i)const{return std::min(p[i].cash,std::max(0,high-p[i].set));}
+    int minRaise(int i)const{return canRaise(i)?std::min(p[i].cash,high-p[i].set+inc):0;}
+    Decision hero(uint32_t rngSeed){
+        int n=street?street+2:0,a=deck[0],b=deck[1];auto q=p[0];
+        Board bd{{-1,-1,-1,-1,-1}};for(int i=0;i<n;++i)bd[i]=board[i];
+        std::vector<int> villains,others;std::vector<KibitzerV9::Seat> response;
+        std::map<int,long long> ledger;std::vector<Observation> obs;
+        for(auto x:hist)if(x.seat!=0)obs.push_back(x);
+        bool all=false;int limpers=0;
+        for(int i=0;i<10;++i){ledger[i]=p[i].total;if(i==0)continue;others.push_back(p[i].set);
+            if(p[i].live){villains.push_back(i);response.push_back({i,p[i].set,p[i].cash});
+                all|=p[i].cash==0;limpers+=p[i].action==3;}}
+        int count=int(villains.size());if(count==0)return {Action::Check,0,true,"no opponent"};
+        const int pr=price(0),P=pot(),eligible=count==1?P-std::max(0,high-q.set-q.cash):P;
+        const bool uncertain=count>1&&(all||pr>=q.cash);
+        const int cards[2]={a,b};constexpr int samples=5000;
+        auto eq=EquityCalculator::equity(cards,bd.data(),n,count,nullptr,samples,rngSeed);
+        Input in;in.adviceReady=eq.samples>=1000;in.price=pr;in.minRaise=minRaise(0);in.maxRaise=canRaise(0)?q.cash:0;
+        in.equity=eq.equity;in.required=P+pr?double(pr)/(P+pr):0;in.margin=.12;
+        in.pot=P;in.opponents=count;in.stack=q.cash;in.alreadyBetThisStreet=q.raised;
+        in.riverFacingCounterraise=street==3&&q.raised&&pr>0;in.paidRiverCallAlreadyMade=q.paidRiver;
+        in.hero0=a;in.hero1=b;in.riverBoard=bd;
+        KibitzerAggression::Input ai;
+        ai.hero[0]=a;ai.hero[1]=b;std::copy(bd.begin(),bd.end(),ai.board);ai.boardSize=n;
+        ai.opponents=count;ai.price=pr;ai.minRaise=in.minRaise;ai.maxRaise=in.maxRaise;
+        ai.allInPresent=all;ai.equity=eq.equity;ai.standardError=eq.standardError;ai.samples=eq.samples;
+        in.aggressionCandidate=KibitzerAggression::assess(ai).signal!=KibitzerAggression::Signal::None;
+        auto analysis=KibitzerBoard::analyze(a,b,bd,n);
+        KibitzerOpponent::Assessment inf;
+        if(in.adviceReady&&(pr>0||street))inf=KibitzerOpponent::assess(a,b,bd,n,villains,obs,bb,samples,rngSeed,analysis);
+        Decision legacy=choose(in),d=legacy;
+        int increases=KibitzerStrategy::preflopPriceIncreases(hist);
+        if(!street){
+            KibitzerPreflop::Input x;x.card0=a;x.card1=b;x.alive=alive();x.roleIndex=role(0);
+            x.button=0==bbi?3:0==sb?2:0==dealer?1:0;x.bigBlind=bb;x.highestSet=high;
+            x.price=pr;x.stack=q.cash;x.heroCommitted=q.set;x.pot=P;x.minRaise=in.minRaise;x.maxRaise=in.maxRaise;
+            x.limpers=limpers;x.opponentAllIns=0;for(int j:villains)x.opponentAllIns+=p[j].cash==0;
+            x.hasRaise=high>bb||pr>bb;x.heroPreviouslyRaised=q.raised;
+            legacy=KibitzerPreflop::choose(x);
+            d=KibitzerStrategy::preflopV7(x,legacy,inf,count,eq.equity,eligible,uncertain,
+                KibitzerStrategy::preflopPriceIncreases(obs),KibitzerStrategy::preflopPotBound(P,q.set,pr,others));
+        }else d=KibitzerStrategy::postflopV7(in,legacy,analysis,inf,n,eligible,uncertain,false);
+        const auto v7=d;
+        KibitzerEmpirical::Assessment empirical;KibitzerEmpirical::Probe probe;
+        auto assess=[&](){auto plan=uncertain?KibitzerEmpirical::tierPlan(P,pr,0,ledger,villains):
+            KibitzerEmpirical::singlePot(eligible,pr,villains.size());
+            return KibitzerEmpirical::assess(a,b,bd,n,villains,obs,bb,plan,samples,rngSeed,analysis);};
+        if(in.adviceReady&&pr>0&&d.action==Action::Call){empirical=assess();d=KibitzerEmpirical::applyCall(d,empirical,!street,a,b);}
+        if(in.adviceReady&&street&&pr==0&&count==1&&!uncertain&&legacy.action==Action::Raise&&
+           legacy.provisional&&legacy.amount<=p[villains[0]].cash)
+            probe=KibitzerEmpirical::probe(a,b,bd,n,villains[0],obs,bb,P,legacy.amount,samples,rngSeed,analysis);
+        if(in.adviceReady&&!street&&d.action==Action::Raise&&d.amount==q.cash&&!increases&&!limpers&&!all&&!q.raised){
+            KibitzerV9::ShoveInput si{a,b,bb,P,q.set,q.cash,response,{}};
+            for(int j=1;j<10;++j)if(!p[j].live)si.folded.push_back(p[j].set);
+            d=KibitzerV9::applyShove(d,KibitzerV9::assessShove(si,samples,rngSeed),a,b);
+        }
+        if(in.adviceReady&&!street&&count==1&&pr>0&&(all||pr==q.cash)&&increases>=3&&
+           (d.action==Action::Call||d.action==Action::Fold)){
+            if(!empirical.valid)empirical=assess();
+            d=KibitzerV9::applyClosedCall(d,KibitzerV9::fourBetCall(a,b,eligible,pr,samples,rngSeed),empirical,pr,a,b);
+        }
+        if(in.adviceReady&&n==5&&count==1&&pr==0&&!q.raised&&!all&&d.action==Action::Check&&
+           std::any_of(obs.begin(),obs.end(),[&](auto o){return o.seat==villains[0]&&o.street==3&&o.action==2;})){
+            auto rv=[&](int size){if(size<=0||size<in.minRaise||size>in.maxRaise||size>p[villains[0]].cash||in.minRaise<=0)
+                return KibitzerV9::RiverCandidate{};
+                return KibitzerV9::riverProbe(a,b,bd,villains[0],obs,bb,P,size);};
+            d=KibitzerV9::applyRiver(d,rv(P/3),rv(P/2));
+        }
+        if(v10&&in.adviceReady&&street&&count==1&&!uncertain){
+            if(d.amount==legacy.amount){auto z=KibitzerV10::suppressUnsupportedTurnBet(d,n,pr,probe);
+                result.turn+=z.action!=d.action;d=z;}
+            if(n==5&&pr>0&&all&&d.action==Action::Fold&&v7.action==Action::Call){
+                auto x=KibitzerV10::riverStress(a,b,bd,villains[0],obs,bb,eligible,pr,empirical);
+                auto z=KibitzerV10::reconsiderRiver(d,v7,pr,x);result.river+=z.action!=d.action;d=z;
+            }
+        }
+        const auto v10Decision=d;
+        if(!street){
+            KibitzerV11::BBInput x;
+            x.a=a;x.b=b;x.bb=bb;x.pot=P;x.committed=q.set;x.stack=q.cash;x.price=pr;
+            x.playersAlive=alive();x.button=0==bbi?BUTTON_BIG_BLIND:0==sb?BUTTON_SMALL_BLIND:0==dealer?BUTTON_DEALER:BUTTON_NONE;
+            x.dealer=dealer;x.comparable=in.adviceReady;x.sidePot=uncertain;x.allIn=all;x.previousRaise=q.raised;
+            x.opponents=response;x.history=hist;
+            for(int j=0;j<10;++j)x.commitments.emplace_back(j,p[j].set);
+            d=KibitzerV11::apply(d,legacy,v7,x);
+            result.bbV11+=d.action!=v10Decision.action||d.amount!=v10Decision.amount;
+            const auto v115=KibitzerV115::apply(d,x);
+            result.fourEligible+=std::string_view(KibitzerV115::eligibility(x))=="eligible";
+            if(logging){
+                const auto cards=KibitzerPreflop::cards(a,b);
+                const bool bbHand=cards.hi==14&&cards.suited&&(cards.lo==8||cards.lo==9);
+                const bool fourHand=!cards.suited&&((cards.hi==14&&cards.lo==10)||(cards.hi==13&&cards.lo==12));
+                const auto v=x.opponents.size()==1?x.opponents.front():KibitzerV9::Seat{-1,0,0};
+                std::cerr<<"G,"<<seed<<','<<hand<<','<<bbHand<<','<<fourHand<<','<<x.playersAlive<<','<<x.button<<','<<x.dealer<<','<<x.opponents.size()<<','<<v.id
+                    <<','<<bb<<','<<x.committed<<','<<x.stack<<','<<x.price<<','<<v.committed<<','<<v.stack<<','<<x.pot<<','<<x.comparable<<','<<x.sidePot<<','<<x.allIn<<','<<x.previousRaise
+                    <<','<<increases<<','<<KibitzerV11::eligibility(x)<<','<<KibitzerV115::eligibility(x)<<'\n';
+                // Capture unequal-stack/late-field BB opportunities even
+                // if the chart folds; no conditioning on subsequent outcome.
+                if(bbHand&&x.button==3&&x.opponents.size()==1&&v.id==dealer&&pr>0&&!all&&
+                   2LL*x.committed==2LL*bb&&v.committed==2LL*bb&&pr==bb&&
+                   2LL*x.pot==7LL*bb&&increases==1&&!q.raised)
+                    snapshot(4,d,bd,result.decisions+1);
+            }
+            result.fourVeto+=v115.action!=d.action||v115.amount!=d.amount;
+            if(version==115)d=v115;
+        }
+        // Every hero decision recorded using only the public snapshot.
+        // No unseen board cards or villain hole cards in policy inputs.
+        // Flag diagnostic opportunities, not proven mistakes.
+        ++result.decisions;
+        const bool costly=!street&&d.action==Action::Call&&pr>0&&(q.raised||increases>=2);
+        const bool strong=street&&pr==0&&d.action==Action::Check&&analysis.valid&&
+            analysis.privateHand&&analysis.madeCategory>=3;
+        const bool premiumFold=!street&&d.action==Action::Fold&&a%13==12&&b%13==12;
+        const bool freeFold=d.action==Action::Fold&&pr==0;
+        const bool adverseCall=d.action==Action::Call&&empirical.valid&&empirical.hi<0;
+        const bool adverseProbe=d.action==Action::Raise&&probe.valid&&probe.hi<0&&d.amount==legacy.amount;
+        if(logging&&version==115){
+            if(strong&&n==5&&count==1&&!all&&!q.raised&&in.minRaise>0)
+                snapshot(1,d,bd,result.decisions);
+            // Exploratory subsample of costly HU calls, fixed public key
+            // independent of subsequent cards/actions or realized outcome.
+            if(costly&&count==1&&!all&&pr<q.cash&&
+               (uint64_t(seed)*2654435761ULL+uint64_t(hand)*100003ULL+result.decisions)%4==0)
+                snapshot(2,d,bd,result.decisions);
+            if(adverseCall&&n==5&&count==1)
+                snapshot(3,d,bd,result.decisions);
+        }
+        if(logging)std::cerr<<"D,"<<seed<<','<<version<<','<<hand<<','<<street<<','<<bb<<','<<q.cash<<','<<q.set<<','<<P<<','<<pr<<','<<count<<','
+            <<a<<','<<b<<','<<bd[0]<<','<<bd[1]<<','<<bd[2]<<','<<bd[3]<<','<<bd[4]<<','
+            <<(d.action==Action::Fold?"FOLD":d.action==Action::Call?"CALL":d.action==Action::Check?"CHECK":"RAISE")<<','<<d.amount<<','<<d.reason<<','<<costly<<','<<strong<<','
+            <<premiumFold<<','<<freeFold<<','<<adverseCall<<','<<adverseProbe<<'\n';
+        lastLegacy=legacy;lastV7=v7;
+        return d;
+    }
+    AiDecision bot(int i){
+        AiSituation s{};auto q=p[i];s.holeCards[0]=deck[2*i];s.holeCards[1]=deck[2*i+1];
+        s.boardSize=street?street+2:0;for(int k=0;k<5;++k)s.boardCards[k]=k<s.boardSize?board[k]:-1;
+        s.round=street;s.myCash=q.cash;s.mySet=q.set;s.highestSet=high;s.minimumRaise=inc;
+        s.smallBlind=bb/2;s.opponents=live()-1;s.amBigBlind=i==bbi;s.opponentVpipPercent=-1;s.opponentAggressionPercent=-1;
+        for(int j=0;j<10;++j){s.setsThisRound+=p[j].set;if(j==i||!p[j].live)continue;
+            s.effectiveOpponentCash=std::max(s.effectiveOpponentCash,p[j].cash+p[j].set);
+            s.opponentsBehind+=p[j].cash>0&&p[j].action==0;
+            s.raisesThisRound+=p[j].action==4||p[j].action==5;}
+        s.potBefore=pot()-s.setsThisRound;
+        // Default native AI personality, held fixed in both arms.
+        return AiEngine4::decide(s,AiPersonality{});
+    }
+    void betting(int first){
+        for(int i=first,steps=0;;i=(i+1)%10){
+            if(live()<=1)return;
+            bool pending=false;int actors=0;for(auto q:p)if(q.live&&q.cash>0){++actors;pending|=q.actedAt<0||q.set<high;}
+            if(!pending)return;
+            auto& q=p[i];if(!q.live||q.cash==0||(q.actedAt>=0&&q.set>=high))continue;
+            int pr=price(i);if(actors==1&&pr==0)return;
+            if(++steps>400)throw std::runtime_error("betting loop");
+            Action a;int amount=0;
+            if(i==0&&version!=0){
+                Decision d;
+                if(forcePending){d=forced;forcePending=false;}
+                else if(checkRaisePending&&pr>0){
+                    checkRaisePending=false;
+                    d=canRaise(0)?Decision{Action::Raise,minRaise(0),true,"research-check-minraise"}:
+                        hero(seed^uint32_t(hand*100003+street*1009+steps*17));
+                }else d=hero(seed^uint32_t(hand*100003+street*1009+steps*17));
+                a=d.action;amount=d.amount;
+            }
+            else{auto d=bot(i);
+                a=d.action==PLAYER_ACTION_FOLD?Action::Fold:d.action==PLAYER_ACTION_CHECK?Action::Check:
+                    d.action==PLAYER_ACTION_CALL?Action::Call:Action::Raise;
+                amount=d.action==PLAYER_ACTION_ALLIN?q.cash:d.action==PLAYER_ACTION_BET?d.bet:high-q.set+d.raise;}
+            int oldSet=q.set,oldHigh=high,oldPot=pot(),oldCash=q.cash,players=live(),paid=0,act=0;
+            if(a==Action::Raise&&!canRaise(i))a=Action::Call;
+            if(a==Action::Fold&&pr==0)a=Action::Check;
+            if(a==Action::Check&&pr>0)throw std::runtime_error("priced check");
+            if(a==Action::Fold){q.live=false;act=1;}
+            else if(a==Action::Check){act=2;}
+            else if(a==Action::Call){paid=pr;pay(i,paid);act=q.cash==0?6:pr?3:2;if(street==3&&pr)q.paidRiver=true;}
+            else {
+                paid=std::min(q.cash,std::max(minRaise(i),amount));pay(i,paid);
+                if(q.set<=high)throw std::runtime_error("raise without price increase");
+                int delta=q.set-high;if(delta>=inc)inc=delta;high=q.set;q.raised=true;
+                act=q.cash==0?6:oldHigh?5:4;
+            }
+            q.action=act;q.actedAt=high;
+            hist.push_back({i,street,act,paid,oldPot,oldHigh,oldSet,oldCash,players});
+        }
+    }
+    void settle(){
+        // Layered pot settlement: folded money counts, unmatched excess is returned.
+        std::set<int> levels;for(auto q:p)if(q.total>0)levels.insert(q.total);
+        int prev=0;
+        for(int level:levels){
+            int count=0;for(auto q:p)count+=q.total>=level;
+            int money=(level-prev)*count;prev=level;
+            std::vector<int> winners;unsigned best=0;
+            for(int j=1;j<=10;++j){int i=(dealer+j)%10;if(p[i].total<level||!p[i].live)continue;
+                int c[7]={deck[2*i],deck[2*i+1],board[0],board[1],board[2],board[3],board[4]};
+                unsigned rank=HandEvaluator::value(c);
+                if(winners.empty()||rank>best){winners.clear();best=rank;}
+                if(rank==best)winners.push_back(i);
+            }
+            if(winners.empty()){
+                // Only an uncalled contribution may lack an eligible live claimant.
+                if(count!=1)throw std::runtime_error("empty contested tier");
+                for(int i=0;i<10;++i)if(p[i].total>=level)p[i].cash+=money;
+            }else{
+                int k=int(winners.size());for(int j=0;j<k;++j)p[winners[j]].cash+=money/k+(j<money%k);
+            }
+        }
+        int sum=0;for(auto& q:p){q.total=q.set=0;sum+=q.cash;}
+        if(sum!=expectedChips)throw std::runtime_error("chip conservation");
+    }
+    Result run(){
+        botRng.seed(seed^0x9e3779b9U);
+        for(hand=1;hand<=160&&p[0].cash>0&&alive()>1;++hand){
+            int before=p[0].cash,field=alive();
+            // The journal uses 20 BB, doubling every eight hands. Cap at 50000.
+            bb=std::min(50000,20*(1<<std::min(12,(hand-1)/8)));
+            if(hand>1)dealer=next(dealer);
+            sb=field==2?dealer:next(dealer);bbi=next(sb);
+            std::mt19937 dealRng(seed^uint32_t(hand*2654435761U));
+            std::iota(deck.begin(),deck.end(),0);std::shuffle(deck.begin(),deck.end(),dealRng);
+            for(int j=0;j<5;++j)board[j]=deck[20+j];
+            hist.clear();
+            for(auto& q:p){q.live=q.cash>0;q.set=q.total=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}
+            pay(sb,std::min(bb/2,p[sb].cash));pay(bbi,std::min(bb,p[bbi].cash));
+            high=bb;inc=bb;street=0;betting(next(bbi));
+            for(street=1;street<=3&&live()>1;++street){
+                high=0;inc=bb;for(auto& q:p){q.set=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}
+                betting(next(dealer));
+            }
+            settle();result.hands++;result.bb+=double(p[0].cash-before)/bb;
+            if(logging)std::cerr<<"H,"<<seed<<','<<version<<','<<hand<<','<<bb<<','<<before<<','<<p[0].cash<<','<<field<<','<<alive()<<'\n';
+            if(p[0].cash==0){result.place=alive()+1;break;}
+        }
+        if(!result.place&&alive()==1&&p[0].cash>0)result.place=1;
+        if(!result.place)throw std::runtime_error("tournament did not finish");
+        return result;
+    }
+};
+// Read a public-information snapshot and complete all unobserved
+// cards independently. This is a research table, never the live engine.
+struct Snapshot{
+    Table t{0,115};
+    int ordinal=0,kind=0,a=-1,b=-1;
+    Decision baseline{Action::Fold,0,true,"recorded"};
+};
+static Snapshot readSnapshot(const std::string& line){
+    std::istringstream s(line);Snapshot x;auto& t=x.t;char tag;
+    s>>tag>>t.seed>>t.hand>>x.ordinal>>x.kind>>t.street>>t.bb>>t.dealer>>t.sb>>t.bbi>>t.high>>t.inc>>x.a>>x.b;
+    if(tag!='S')throw std::runtime_error("invalid snapshot tag");
+    for(int& c:t.board)s>>c;
+    for(auto& q:t.p)s>>q.cash>>q.set>>q.total>>q.action>>q.actedAt>>q.live>>q.raised>>q.paidRiver;
+    size_t n;s>>n;if(n>400)throw std::runtime_error("invalid journal length");
+    for(size_t i=0;i<n;++i){Observation o;s>>o.seat>>o.street>>o.action>>o.paid>>o.potBefore>>o.highestBefore>>o.committedBefore>>o.stackBefore>>o.players;t.hist.push_back(o);}
+    int act;s>>act>>x.baseline.amount;x.baseline.action=static_cast<Action>(act);
+    if(!s||t.live()!=2||!t.p[0].live)throw std::runtime_error("invalid HU snapshot");
+    t.expectedChips=0;for(auto q:t.p)t.expectedChips+=q.cash+q.total;
+    t.logging=false;
+    return x;
+}
+static int villain(const Table& t){for(int i=1;i<10;++i)if(t.p[i].live)return i;throw std::runtime_error("missing opponent");}
+static void fill(Table& t,int a,int b,int v,const KibitzerOpponent::Combo& c,std::mt19937& rng){
+    const int n=t.street?t.street+2:0;
+    uint64_t used=KibitzerBoard::mask(a,b,t.board,n);
+    if(c.a==c.b||(used&(1ULL<<c.a))||(used&(1ULL<<c.b)))throw std::runtime_error("overlapping cards");
+    used|=(1ULL<<c.a)|(1ULL<<c.b);
+    t.deck[0]=a;t.deck[1]=b;t.deck[2*v]=c.a;t.deck[2*v+1]=c.b;
+    std::vector<int> rest;for(int j=0;j<52;++j)if(!(used&(1ULL<<j)))rest.push_back(j);
+    std::shuffle(rest.begin(),rest.end(),rng);size_t pos=0;
+    for(int j=1;j<10;++j)if(j!=v){t.deck[2*j]=rest.at(pos++);t.deck[2*j+1]=rest.at(pos++);}
+    for(int j=0;j<5;++j){if(j>=n)t.board[j]=rest.at(pos++);t.deck[20+j]=t.board[j];}
+    for(int j=25;j<52;++j)t.deck[j]=rest.at(pos++);
+    auto check=t.deck;std::sort(check.begin(),check.end());for(int j=0;j<52;++j)assert(check[j]==j);
+}
+static KibitzerOpponent::Range rangeFor(const Snapshot& x,int v,int profile,const std::vector<Observation>& hist){
+    auto& t=x.t;int n=t.street?t.street+2:0;
+    auto r=profile==0?KibitzerOpponent::uniform(x.a,x.b,t.board,n):
+        KibitzerEmpirical::posterior(x.a,x.b,t.board,n,v,hist,t.bb,
+            profile==1?KibitzerEmpirical::Shape::Power:KibitzerEmpirical::Shape::TopTail).range;
+    if(!KibitzerOpponent::normalize(r))throw std::runtime_error("invalid conditional range");
+    return r;
+}
+static uint32_t replaySeed(const Snapshot& x,int profile,int rep){
+    // Hash of public case identity and sample number, not of outcomes.
+    uint64_t z=(uint64_t(x.t.seed)<<32)^uint64_t(x.t.hand*100003+x.ordinal*17+profile*1000003+rep);
+    z=(z^(z>>30))*0xbf58476d1ce4e5b9ULL;z=(z^(z>>27))*0x94d049bb133111ebULL;z^=z>>31;
+    return uint32_t(z)|1U;
+}
+static void replay(const Snapshot& x,int profile,int arm){
+    int v=villain(x.t);
+    auto r=rangeFor(x,v,profile,x.t.hist);
+    std::vector<double> weights;for(auto c:r)weights.push_back(c.weight);
+    std::discrete_distribution<size_t> draw(weights.begin(),weights.end());
+    // Exploratory 32 paired draws per case/profile; fixed budget, not
+    // a per-case 3SE guarantee. Aggregate across cases, not across arms.
+    for(int j=0;j<32;++j){
+        auto t=x.t;uint32_t seed=replaySeed(x,profile,j);std::mt19937 rng(seed);
+        fill(t,x.a,x.b,v,r[draw(rng)],rng);
+        botRng.seed(seed^0x9e3779b9U);
+        int before=t.p[0].cash,amount=0;
+        Action a=Action::Check;
+        if(x.kind==1){
+            int cap=std::min(t.p[0].cash,t.p[v].cash);
+            // Arms: check, third, half, three-quarter, effective cap,
+            // check then legal minimum counterraise to a first bet.
+            if(arm>=1&&arm<=4){
+                int desired=arm==1?t.pot()/3:arm==2?t.pot()/2:arm==3?3*t.pot()/4:cap;
+                amount=std::min(cap,desired);
+                if(amount>=t.minRaise(0)&&amount>0&&t.canRaise(0))a=Action::Raise;
+                else amount=0;
+            }else if(arm==5)t.checkRaisePending=true;
+        }else{
+            // Same preflop public state: call vs fold. All later actions
+            // follow the fixed release policy; no use of sampled cards.
+            a=arm==0?Action::Fold:Action::Call;amount=a==Action::Call?t.price(0):0;
+        }
+        t.forcePending=true;t.forced={a,amount,true,"research-first-action"};
+        t.betting(0);
+        if(t.forcePending)throw std::runtime_error("forced action not exercised");
+        for(++t.street;t.street<=3&&t.live()>1;++t.street){
+            t.high=0;t.inc=t.bb;
+            for(auto& q:t.p){q.set=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}
+            t.betting(t.next(t.dealer));
+        }
+        t.settle();
+        std::cout<<x.t.seed<<','<<x.t.hand<<','<<x.ordinal<<','<<x.kind<<','<<profile<<','<<arm<<','<<j<<','<<amount<<','<<std::setprecision(17)<<double(t.p[0].cash-before)/t.bb<<'\n';
+    }
+}
+// First blocker/action-likelihood experiment: enumerate each compatible
+// river holding and estimate the native bot's likelihood of the actually
+// observed first capped bet. Report support, not a posterior if none.
+// The opponent's snapshot contains its hypothetical cards, not hero's.
+static void riverLikelihood(const Snapshot& x){
+    int v=villain(x.t);auto prior=x.t.hist;
+    if(prior.empty())return;
+    auto o=prior.back();if(o.seat!=v||o.street!=3||o.action!=6||o.highestBefore!=0||
+        o.committedBefore!=0||o.paid!=o.stackBefore||o.paid!=x.t.price(0)){
+        std::cout<<"UNSUPPORTED,"<<x.t.seed<<','<<x.t.hand<<','<<x.ordinal<<'\n';return;
+    }
+    prior.pop_back();auto u=rangeFor(x,v,0,prior),p=rangeFor(x,v,1,prior),r=rangeFor(x,v,2,prior);
+    if(u.size()!=990||p.size()!=u.size()||r.size()!=u.size())throw std::runtime_error("invalid river enumerations");
+    for(size_t i=0;i<u.size();++i){
+        auto c=u[i];assert(p[i].a==c.a&&p[i].b==c.b&&r[i].a==c.a&&r[i].b==c.b);
+        int matches=0;
+        for(int j=0;j<8;++j){
+            auto t=x.t;t.hist=prior;t.high=0;t.inc=t.bb;
+            auto& q=t.p[v];q.cash+=o.paid;q.set-=o.paid;q.total-=o.paid;q.action=0;q.actedAt=-1;q.raised=false;
+            uint32_t seed=replaySeed(x,int(i),j);std::mt19937 rng(seed);fill(t,x.a,x.b,v,c,rng);
+            botRng.seed(seed^0x9e3779b9U);
+            auto d=t.bot(v);
+            bool raise=d.action!=PLAYER_ACTION_FOLD&&d.action!=PLAYER_ACTION_CHECK&&d.action!=PLAYER_ACTION_CALL;
+            if(raise&&t.canRaise(v)){
+                int amount=d.action==PLAYER_ACTION_ALLIN?q.cash:d.action==PLAYER_ACTION_BET?d.bet:t.high-q.set+d.raise;
+                int paid=std::min(q.cash,std::max(t.minRaise(v),amount));
+                matches+=paid==o.paid&&paid==q.cash;
+            }
+        }
+        unsigned hero=KibitzerBoard::value(x.a,x.b,x.t.board,5),other=KibitzerBoard::value(c.a,c.b,x.t.board,5);
+        double eq=hero>other?1.:hero==other?.5:0.;
+        std::cout<<"L,"<<x.t.seed<<','<<x.t.hand<<','<<x.ordinal<<','<<c.a<<','<<c.b<<','<<matches<<','<<eq<<','
+            <<std::setprecision(17)<<u[i].weight<<','<<p[i].weight<<','<<r[i].weight<<','<<x.t.pot()<<','<<x.t.price(0)<<','<<x.t.bb<<'\n';
+    }
+}
+int main(int argc,char** argv){
+    HandEvaluator::init();
+    if(argc==3){
+        uint32_t s=2400000000U+uint32_t(std::stoul(argv[1]));
+        int version=std::stoi(argv[2]);if(version!=0&&version!=115)return 2;
+        Table a(s,version);auto x=a.run();
+        std::cout<<s<<','<<version<<','<<x.place<<','<<x.hands<<','<<std::setprecision(17)<<x.bb<<','
+            <<x.turn<<','<<x.river<<','<<x.bbV11<<','<<x.fourEligible<<','<<x.fourVeto<<','<<x.decisions<<"\n";
+        return 0;
+    }
+    if(argc!=5||std::string(argv[1])!="replay")return 2;
+    std::ifstream stream(argv[2]);if(!stream)throw std::runtime_error("snapshot file missing");
+    int profile=std::stoi(argv[3]),arm=std::stoi(argv[4]);
+    std::string line;
+    while(std::getline(stream,line)){
+        auto x=readSnapshot(line);
+        if(x.kind==3){if(profile==0&&arm==0)riverLikelihood(x);continue;}
+        if(x.kind!=1&&arm>=2)continue;
+        if(x.kind==4&&x.t.price(0)>=x.t.p[0].cash)continue; // non-all-in calls only
+        replay(x,profile,arm);
+    }
+}
