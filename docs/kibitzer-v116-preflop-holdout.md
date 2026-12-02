@@ -13,4 +13,4 @@ outside tests. Sample count is a budget, not guarantee. Fresh process per
 arm/cell, matched cards, actual native default AI4; no ICM or Android
 equivalence claim. AJs/AQo wide-opener loss remains plausible; no
 retrospective tuning of this holdout or automatic adoption. Report
-interventions and harm, including no-op equality assertions.
+interventions and harm, with analytic zero delta for unchanged actions (native RNG streams can diverge after changed actions across trials; no-op outcomes not compared).

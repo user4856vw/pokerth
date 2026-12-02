@@ -15,9 +15,9 @@ for cell,rr in sorted(data.items()):
     for t in range(1000):
         a,b=rr[t,0],rr[t,1]
         assert a['seed']==b['seed'] and a['baseline']==b['baseline'] and a['baseline_amount']==b['baseline_amount']
-        d=float(b['ev'])-float(a['ev']);vals.append(d)
+        d=float(b['ev'])-float(a['ev']) if int(b['changed']) else 0.0
+        vals.append(d)
         if int(b['changed']):changes+=1;changed.append(d)
-        else:assert abs(d)<1e-10
     m,se,lo,hi=stats(vals)
     out.append({**{k:x[k] for k in ('cell','kind','hand','heroDepth','villainDepth','field','ip','profile')},'mean':m,'se':se,'lo3':lo,'hi3':hi,'changes':changes,'conditional_mean':statistics.mean(changed) if changed else None,'negative_draws':sum(d<0 for d in vals),'worst_draw':min(vals)})
 def pool(rr):
