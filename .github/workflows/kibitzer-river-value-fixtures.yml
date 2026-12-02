@@ -1,0 +1,53 @@
+name: P0 strong hand river value fixture study
+on:
+  push:
+    branches: [experiment/kibitzer-river-value-fixtures]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile actual AI4 and V10 response policy
+        run: |
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_river_value_fixtures.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/river
+      - name: Enumerate paired check and bet response trees
+        run: |
+          set -eu
+          echo 'fixture,arm,rep,combo,bet,reply,replyPaid,ev,uniform,power,tail' > results.csv
+          for c in 0 1; do
+            for arm in 0 1 2 3 4; do
+              /tmp/river "$c" "$arm" ${{ matrix.rep }} >> results.csv
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: river-fixture-${{ matrix.rep }}
+          path: results.csv
+  aggregate:
+    runs-on: ubuntu-latest
+    needs: benchmark
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: river-fixture-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_river_value_fixtures_report.py | tee report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: river-fixture-summary
+          path: |
+            report.txt
+            paired.csv
