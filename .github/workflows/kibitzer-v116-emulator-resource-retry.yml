@@ -1,0 +1,79 @@
+name: V11.6 Android emulator resource diagnostic (SDK bootstrap)
+on:
+  push:
+    branches: [experiment/kibitzer-v116-showdown-resources]
+    paths:
+      - '.github/workflows/kibitzer-v116-emulator-resource-retry.yml'
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require KVM and locate SDK tools
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="$(printenv ANDROID_SDK_ROOT || printenv ANDROID_HOME)"
+          test -d "$sdk"
+          manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -x "$manager"
+          avdmanager="$(dirname "$manager")/avdmanager"
+          test -x "$avdmanager"
+          printf 'SDK=%s\nSDKMANAGER=%s\nAVDMANAGER=%s\n' "$sdk" "$manager" "$avdmanager" >> "$GITHUB_ENV"
+          echo "KVM device available; SDK=$sdk; manager=$manager"
+      - name: Install missing official emulator and x86_64 image
+        run: |
+          set -euo pipefail
+          image="system-images;android-35;google_apis;x86_64"
+          "$SDKMANAGER" --install emulator platform-tools "$image"
+          test -x "$SDK/emulator/emulator"
+          "$SDK/emulator/emulator" -accel-check
+          ndk="$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$ndk" ]; then
+            "$SDKMANAGER" --install "ndk;27.2.12479018"
+            ndk="$SDK/ndk/27.2.12479018"
+          fi
+          clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android28-clang++"
+          test -x "$clang"
+          "$clang" --version
+          "$clang" -std=c++20 -O3 -Wall -Wextra -static-libstdc++ tests/kibitzer/benchmark_v116_resource_kernel.cpp -o /tmp/android-resource-kernel
+          python3 scripts/generate_kibitzer_v116_grid_oracle.py
+          "$AVDMANAGER" create avd --force -n kibitzer_resources -k "$image" <<< no
+      - name: Boot and measure native kernels inside Android
+        run: |
+          set -euo pipefail
+          adb="$SDK/platform-tools/adb"
+          "$SDK/emulator/emulator" -avd kibitzer_resources -port 5554 -no-window -no-audio -no-snapshot \
+            -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 -accel on > emulator-boot.txt 2>&1 &
+          trap '"$adb" -s emulator-5554 emu kill || true' EXIT
+          timeout 150 "$adb" -s emulator-5554 wait-for-device
+          for i in $(seq 1 90); do
+            if [ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$adb" -s emulator-5554 shell getprop ro.build.version.sdk
+          "$adb" -s emulator-5554 shell getprop ro.product.cpu.abi
+          "$adb" -s emulator-5554 push /tmp/android-resource-kernel /data/local/tmp/kibitzer-resource
+          "$adb" -s emulator-5554 push grid-fixtures.txt /data/local/tmp/grid-fixtures.txt
+          "$adb" -s emulator-5554 shell chmod 755 /data/local/tmp/kibitzer-resource
+          {
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource oracle /data/local/tmp/grid-fixtures.txt
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource full
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource compact
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource grid
+          } | tr -d '\r' | tee android-resource-report.txt
+          grep -q '^ORACLE PASS' android-resource-report.txt
+          python3 scripts/check_kibitzer_v116_resources.py cache android-resource-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-resource-diagnostic
+          path: |
+            android-resource-report.txt
+            emulator-boot.txt
