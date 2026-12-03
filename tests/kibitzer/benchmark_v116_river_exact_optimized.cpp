@@ -316,6 +316,9 @@ struct Table{
             }
             q.action=act;q.actedAt=high;
             hist.push_back({i,street,act,paid,oldPot,oldHigh,oldSet,oldCash,players});
+            if(logging&&applyExactPolicy&&exactHeroRiver&&i==0)
+                std::cerr<<"Y,"<<seed<<','<<version<<','<<hand<<','<<street<<','<<act<<','<<paid
+                    <<','<<oldPot<<','<<oldHigh<<','<<oldSet<<','<<oldCash<<'\n';
         }
     }
     void settle(){
