@@ -1,0 +1,105 @@
+name: V11.6 calibrated tournament P0 P1 P2 smoke
+on:
+  push:
+    branches: [experiment/kibitzer-v116-calibrated-tournaments]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_calibrated_tournaments.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
+      - 'tests/kibitzer/kibitzer_calibration_grid.h'
+      - 'scripts/kibitzer_v116_calibrated_smoke_report.py'
+      - '.github/workflows/kibitzer-v116-calibrated-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile independent baseline and hooked smoke harness
+        run: |
+          set -euo pipefail
+          for pair in 'river_exact_optimized original' 'calibrated_tournaments calibrated'; do
+            read -r source target <<< "$pair"
+            g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+              "tests/kibitzer/benchmark_v116_${source}.cpp" src/engine/local_engine/aiengine4.cpp \
+              src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+              src/engine/local_engine/handevaluator.cpp -o "/tmp/${target}"
+          done
+      - name: P1 public boundary, model lifecycle and log-marginal fixtures
+        run: |
+          set -o pipefail
+          /tmp/calibrated fixtures tests/kibitzer/fixtures/v116_counter_incremental_negative_states.txt | tee preflight-fixtures.txt
+      - name: Observer-only and original baseline equality (default native personality)
+        run: |
+          set -euo pipefail
+          : > preflight.csv
+          : > original.csv
+          for i in 0 1 2 3; do
+            /tmp/original tournament "$((700000+i))" 116 >> original.csv 2> /dev/null
+            /tmp/calibrated "$((2600700000+i))" 0 0 >> preflight.csv
+            /tmp/calibrated "$((2600700000+i))" 4 0 >> preflight.csv
+          done
+          python3 scripts/kibitzer_v116_calibrated_smoke_report.py preflight preflight.csv original.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibrated-preflight
+          path: |
+            preflight-fixtures.txt
+            preflight.csv
+            original.csv
+  smoke:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile candidate
+        run: |
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_calibrated_tournaments.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/calibrated
+      - name: P2 matched 32 seeds x four policies per shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          : > tournaments.csv
+          for ((i=32*SHARD;i<32*(SHARD+1);++i)); do
+            case $((i%4)) in 0|1) model=0;; 2) model=5;; 3) model=6;; esac
+            for mode in 0 1 2 3; do
+              /tmp/calibrated "$((2600700000+i))" "$mode" "$model" | tee -a tournaments.csv
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibrated-smoke-${{ matrix.shard }}
+          path: tournaments.csv
+  aggregate:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: calibrated-smoke-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_calibrated_smoke_report.py aggregate | tee report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibrated-smoke-summary
+          path: |
+            report.txt
+            paired-tournaments.csv

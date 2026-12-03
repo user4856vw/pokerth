@@ -103,6 +103,19 @@ public:
         }
         ++observations;logEvidence+=z;cached=false;return true;
     }
+    // Accept unscaled log marginal likelihoods without underflowing every
+    // component at once. Scaling is exact in the posterior, and restored
+    // in the cumulative evidence. Grid nodes are strictly interior.
+    bool updateLog(const Vec& logLikelihood){
+        if(unsupported_)return false;
+        for(double x:logLikelihood)if(std::isnan(x)||x>1e-7)
+            throw std::invalid_argument("invalid log marginal likelihood");
+        const double m=*std::max_element(logLikelihood.begin(),logLikelihood.end());
+        if(m==impossible){unsupported_=true;return false;}
+        Vec l{};for(int i=0;i<3;++i)l[i]=std::exp(logLikelihood[i]-m);
+        if(!update(l))return false;
+        logEvidence+=m;return true;
+    }
     // Normalized model-weighted EV of a current public prefix; no posterior
     // update here. Caller must only use previously completed observations.
     bool gain(const Vec& likelihood,const Vec& delta,double& result)const{

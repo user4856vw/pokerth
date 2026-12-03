@@ -33,6 +33,17 @@ struct RiverPick {int arm=0;double margin=0,ms=0;};
 static RiverPick choosePublicRiver(int a,int b,const Board& board,
     const std::array<Player,10>& players,const std::vector<Observation>& history,
     int bb,int dealer,int sb,int bbi,int high,int inc,uint32_t seed,int hand,int ordinal);
+#ifdef KIBITZER_CALIBRATION_SMOKE
+// Only public data and the hero's own hole cards cross the hook boundary.
+// Neither Table, dealt deck, future board, nor bot model ID is passed.
+struct CalibrationPublic{
+    int a,b,bb,dealer,sb,bbi,high,inc,hand;
+    Board board;std::array<Player,10> p;std::vector<Observation> hist;
+};
+static void calibrationBegin(const CalibrationPublic&);
+static Decision calibrationChoose(const CalibrationPublic&,const Decision&);
+static void calibrationEnd(const std::vector<Observation>&,int publicHeroCash);
+#endif
 struct Result{int place=0,hands=0,turn=0,river=0,bbV11=0,fourEligible=0,fourVeto=0,decisions=0;
     int exactEligible=0,exactSelected=0,lead=0,forcedCall=0,forcedRaise=0,raiseUnavailable=0;
     double bb=0,exactMs=0,maxExactMs=0;
@@ -48,6 +59,13 @@ struct Table{
     bool shadowExactPolicy=false,applyExactPolicy=false;
     int opponentModel=0;
     bool forcePending=false,checkRaisePending=false,checkCallPending=false;
+#ifdef KIBITZER_CALIBRATION_SMOKE
+    bool calibrationCheckRaise=false;
+    CalibrationPublic calibrationPublic()const{
+        if(street!=3)throw std::runtime_error("nonriver calibration projection");
+        return {deck[0],deck[1],bb,dealer,sb,bbi,high,inc,hand,board,p,hist};
+    }
+#endif
     Decision forced{Action::Check,0,true,"counterfactual"};
     // Serialize only cards actually visible at the decision, not the
     // true villain holding or future community cards. Ledger is public.
@@ -228,7 +246,12 @@ struct Table{
                     d={Action::Raise,size,true,"v116-exact-response-lead"};
                     ++result.lead;
                 }else if(pick.arm==3)checkCallPending=true;
-                else if(pick.arm==4)checkRaisePending=true;
+                else if(pick.arm==4){
+                    checkRaisePending=true;
+#ifdef KIBITZER_CALIBRATION_SMOKE
+                    calibrationCheckRaise=true;
+#endif
+                }
                 else throw std::runtime_error("unknown exact arm");
             }
         }
@@ -295,6 +318,14 @@ struct Table{
                     d=canRaise(0)?Decision{Action::Raise,minRaise(0),true,"research-check-minraise"}:
                         hero(seed^uint32_t(hand*100003+street*1009+steps*17));
                 }else d=hero(seed^uint32_t(hand*100003+street*1009+steps*17));
+#ifdef KIBITZER_CALIBRATION_SMOKE
+                // The baseline action has already been calculated, including
+                // the frozen root and its forced first minraise. No other
+                // street or continuation is changed by the candidate.
+                if(calibrationCheckRaise&&street==3&&live()==2&&q.raised&&pr>0&&
+                   (d.action==Action::Fold||d.action==Action::Call))
+                    d=calibrationChoose(calibrationPublic(),d);
+#endif
                 a=d.action;amount=d.amount;
             }
             else{auto d=bot(i);
@@ -359,14 +390,28 @@ struct Table{
             for(int j=0;j<5;++j)board[j]=deck[20+j];
             hist.clear();
             exactHeroRiver=false;checkRaisePending=false;checkCallPending=false;forcePending=false;
+#ifdef KIBITZER_CALIBRATION_SMOKE
+            calibrationCheckRaise=false;
+#endif
             for(auto& q:p){q.live=q.cash>0;q.set=q.total=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}
             pay(sb,std::min(bb/2,p[sb].cash));pay(bbi,std::min(bb,p[bbi].cash));
             high=bb;inc=bb;street=0;betting(next(bbi));
             for(street=1;street<=3&&live()>1;++street){
                 high=0;inc=bb;for(auto& q:p){q.set=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}
+#ifdef KIBITZER_CALIBRATION_SMOKE
+                if(street==3&&live()==2&&p[0].live&&p[0].cash>0){
+                    bool opponentCanAct=false;
+                    for(int i=1;i<10;++i)opponentCanAct|=p[i].live&&p[i].cash>0;
+                    if(opponentCanAct)calibrationBegin(calibrationPublic());
+                }
+#endif
                 betting(next(dealer));
             }
-            settle();result.hands++;result.bb+=double(p[0].cash-before)/bb;
+            settle();
+#ifdef KIBITZER_CALIBRATION_SMOKE
+            calibrationEnd(hist,p[0].cash);
+#endif
+            result.hands++;result.bb+=double(p[0].cash-before)/bb;
             if(logging)std::cerr<<"H,"<<seed<<','<<version<<','<<hand<<','<<bb<<','<<before<<','<<p[0].cash<<','<<field<<','<<alive()<<'\n';
             if(p[0].cash==0){result.place=alive()+1;break;}
         }
