@@ -134,6 +134,7 @@ static void run(const Case& c,int draws){
     }
 }
 }
+#ifndef KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
 int main(int argc,char** argv){
     if(argc!=4)return 2;
     HandEvaluator::init();std::ifstream in(argv[1]);if(!in)throw std::runtime_error("missing cases");
@@ -147,3 +148,5 @@ int main(int argc,char** argv){
     }
     std::cerr<<"COMPLETE shard "<<shard<<" cases "<<n<<" draws/profile "<<draws<<"\n";
 }
+
+#endif

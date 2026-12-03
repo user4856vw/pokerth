@@ -1,0 +1,107 @@
+name: V11.6 preflop P0 confirmation and steal audit
+on:
+  push:
+    branches: [experiment/kibitzer-v116-preflop-p0-confirmation]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_preflop_p0.cpp'
+      - 'scripts/kibitzer_v116_preflop_p0_plan.py'
+      - 'scripts/kibitzer_v116_preflop_p0_report.py'
+      - '.github/workflows/kibitzer-v116-preflop-p0.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frequency-census
+          path: census
+          run-id: 47126095842
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: preflop-frequency-discovery-summary
+          path: discovery
+          run-id: 47139725241
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v116_preflop_p0_plan.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p0-plan
+          path: |
+            p0-plan.txt
+            p0-plan.json
+  replay:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p0-plan
+      - name: Compile isolated seeded reference
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_p0.cpp").write_text(s)
+          PY
+          g++ -DKIBITZER_PREFLOP_DISCOVERY_NO_MAIN -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_preflop_p0.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_p0.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/preflop-p0
+      - name: Trace KK and replicate frozen alternatives
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/preflop-p0 p0-plan.txt "$SHARD" > p0-outcomes.csv 2> resources.txt
+          cat resources.txt
+          wc -l p0-outcomes.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-shard-${{ matrix.shard }}
+          path: |
+            p0-outcomes.csv
+            resources.txt
+  aggregate:
+    needs: replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p0-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p0-shard-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_preflop_p0_report.py | tee report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preflop-p0-summary
+          path: |
+            p0-plan.json
+            p0-results.json
+            report.txt
