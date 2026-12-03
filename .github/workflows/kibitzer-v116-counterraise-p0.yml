@@ -1,0 +1,29 @@
+name: V11.6 P0 river counterraise forensic audit
+on:
+  push:
+    branches: [experiment/kibitzer-v116-river-counterraise-p0]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_counterraise_p0.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/audit
+      - run: |
+          set -o pipefail
+          /tmp/audit tests/kibitzer/fixtures/v116_river_counterraise_public.txt > conditional.csv 2> audit.txt
+          cat audit.txt
+          cat conditional.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: river-counterraise-p0
+          path: |
+            conditional.csv
+            audit.txt
