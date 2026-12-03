@@ -1,0 +1,131 @@
+name: V11.7 A1 B4a integration and four-arm pilot
+on:
+  push:
+    branches: [experiment/kibitzer-v117-a1-b4a]
+    paths:
+      - 'tests/kibitzer/benchmark_v117.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
+      - 'tests/kibitzer/kibitzer_factorial_ab.h'
+      - 'tests/kibitzer/b4a_caps_generated.h'
+      - 'scripts/kibitzer_v117_report.py'
+      - '.github/workflows/kibitzer-v117.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frequency-census
+          path: census
+          run-id: 47126095842
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: a1-local-summary
+          path: a1
+          run-id: 47204595200
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: a1-smoke-summary
+          path: reference
+          run-id: 47204595200
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: b4a-summary
+          path: b4a
+          run-id: 47218122021
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v117_report.py plan
+      - name: Compile guard and reference harness
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -I tests/kibitzer tests/kibitzer/benchmark_v116_b4a_guard.cpp -o /tmp/b4a-guard
+          /tmp/b4a-guard
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/v117
+      - name: Actual betting and settlement, private-state independence
+        run: |
+          set -euo pipefail
+          /tmp/v117 fixtures v117-fixtures.txt | tee v117-qa.txt
+      - name: Compare archived baseline signatures
+        run: |
+          set -euo pipefail
+          while read -r seed model; do /tmp/v117 "$seed" 0 "$model"; done < baseline-plan.txt > baseline.csv
+          python3 scripts/kibitzer_v117_report.py baseline
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v117-qa
+          path: |
+            v117-fixtures.txt
+            v117-qa.txt
+            baseline-plan.txt
+            baseline-expected.json
+            baseline.csv
+  pilot:
+    needs: qa
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile frozen four-arm harness
+        run: |
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/v117
+      - name: Replay 32 fresh matched tournament seeds
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          models=(0 1 2 5 6 7 8)
+          : > tournaments.csv
+          for ((i=32*SHARD;i<32*(SHARD+1);++i)); do
+            for m in 0 1 2 3; do
+              /tmp/v117 "$((2601200000+i))" "$m" "${models[i%7]}" >> tournaments.csv
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v117-pilot-${{ matrix.shard }}
+          path: tournaments.csv
+  aggregate:
+    needs: pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v117-pilot-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v117_report.py report | tee v117-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v117-summary
+          path: |
+            v117-paired.csv
+            v117-report.txt

@@ -29,6 +29,10 @@ void Tools::ShuffleArrayNonDeterministic(int* a,unsigned n){std::shuffle(a,a+n,b
 #ifdef KIBITZER_FACTORIAL_AB
 #include "kibitzer_factorial_ab.h"
 #endif
+#ifdef KIBITZER_V117
+#include "kibitzer_b4a_hu_shove.h"
+#include "b4a_caps_generated.h"
+#endif
 struct Player{int cash=5000,set=0,total=0,action=0,actedAt=-1;bool live=true,raised=false,paidRiver=false;};
 // The solver boundary accepts only public betting state and the hero's
 // private cards. No live Table or deck crosses this interface.
@@ -88,6 +92,14 @@ struct Table{
         return {deck[0],deck[1],bb,price(0),p[0].cash,p[0].set,high,pot(),minRaise(0),
             canRaise(0)?p[0].cash:0,opponents,KibitzerStrategy::preflopPriceIncreases(hist),
             all,p[0].raised,sb==0,bbOnly&&opponents==1,unopened};
+    }
+#endif
+#ifdef KIBITZER_V117
+    int scriptedBB=0; // 0 native; 1 fold, 2 call, fixture-only.
+    B4A::Public b4Public(const Decision& old)const{
+        return {deck[0],deck[1],bb,pot(),p[0].set,p[bbi].set,p[0].cash,p[bbi].cash,
+            price(0),minRaise(0),canRaise(0)?p[0].cash:0,live(),alive(),street,int(hist.size()),
+            sb==0,bbi!=0&&p[bbi].live&&live()==2,p[0].raised,p[bbi].cash==0,old.action==Action::Fold};
     }
 #endif
     bool forcePending=false,checkRaisePending=false,checkCallPending=false;
@@ -239,11 +251,23 @@ struct Table{
 #ifdef KIBITZER_FACTORIAL_AB
         if(!street&&abMode){
             auto z=FactorialAB::choose(abPublic(),legacy,d,abMode);
+#ifdef KIBITZER_V117
+            if(abMode&2){
+                int paid=B4A::raiseAmount(b4Public(d),B4A::caps);
+                if(paid){
+                    if(z.action!=d.action||z.amount!=d.amount)throw std::runtime_error("A1/B4a scope overlap");
+                    z={Action::Raise,paid,true,"V117-B4a-HU-effective-shove"};
+                }
+            }
+#endif
             if(z.action!=d.action||z.amount!=d.amount){
                 if(z.action!=Action::Raise||!canRaise(0)||z.amount<minRaise(0)||z.amount>p[0].cash)
                     throw std::runtime_error("AB illegal candidate");
                 if(std::string_view(z.reason)=="AB-A-geometry-minraise")++abA;
                 else if(std::string_view(z.reason)=="AB-B-unopened-SB-potraise")++abB;
+#ifdef KIBITZER_V117
+                else if(std::string_view(z.reason)=="V117-B4a-HU-effective-shove")++abB;
+#endif
                 else throw std::runtime_error("AB unknown intervention");
                 d=z;
             }
@@ -308,6 +332,12 @@ struct Table{
         return d;
     }
     AiDecision bot(int i){
+#ifdef KIBITZER_V117
+        if(scriptedBB){
+            if(i!=bbi||street!=0||price(i)<=0)throw std::runtime_error("unexpected scripted continuation");
+            AiDecision d{};d.action=scriptedBB==1?PLAYER_ACTION_FOLD:PLAYER_ACTION_CALL;return d;
+        }
+#endif
         AiSituation s{};auto q=p[i];s.holeCards[0]=deck[2*i];s.holeCards[1]=deck[2*i+1];
         s.boardSize=street?street+2:0;for(int k=0;k<5;++k)s.boardCards[k]=k<s.boardSize?board[k]:-1;
         s.round=street;s.myCash=q.cash;s.mySet=q.set;s.highestSet=high;s.minimumRaise=inc;

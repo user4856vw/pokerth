@@ -15,7 +15,7 @@ inline bool geometry(const Public& x,const Decision& legacy,const Decision& old)
        x.allin||x.previouslyRaised||x.increases!=1||x.minraise<=0||
        x.maxraise<x.minraise||x.maxraise>x.stack)return false;
     const auto c=KibitzerPreflop::cards(x.a,x.b);
-    return KibitzerPreflop::premium(c)&&!(c.pair&&c.hi==14)&&
+    return c.pair&&(c.hi==12||c.hi==13)&&
         KibitzerPreflopRanges::valueThreeBet(KibitzerPreflopRanges::decode(x.a,x.b))&&
         1LL*x.stack+x.committed>10LL*x.bb&&
         x.price<=x.stack/4&&x.price>x.stack/5&&
@@ -31,10 +31,6 @@ inline bool steal(const Public& x,const Decision& old){
 inline Decision choose(const Public& x,const Decision& legacy,const Decision& old,int mode){
     if((mode&1)&&geometry(x,legacy,old))
         return {Action::Raise,x.minraise,true,"AB-A-geometry-minraise"};
-    if((mode&2)&&steal(x,old)){
-        const auto size=std::min<long long>(x.maxraise,std::max<long long>(x.minraise,1LL*x.pot+2LL*x.price));
-        return {Action::Raise,int(size),true,"AB-B-unopened-SB-potraise"};
-    }
     return old;
 }
 }
