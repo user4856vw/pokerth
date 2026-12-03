@@ -1,0 +1,99 @@
+name: V11.7 frozen 8192 matched seed factorial
+on:
+  push:
+    branches: [experiment/kibitzer-v117-8192]
+    paths:
+      - 'scripts/kibitzer_v117_8192_report.py'
+      - '.github/workflows/kibitzer-v117-8192.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v117-summary
+          path: pilot
+          run-id: 47219790332
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Verify frozen candidate source and archive reference
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin bd9017aaae5ec0cefe22418d6032f294ce465a7b
+          git diff --exit-code bd9017aaae5ec0cefe22418d6032f294ce465a7b HEAD -- src tests
+          python3 scripts/kibitzer_v117_8192_report.py reference
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/v117
+          while read -r seed mode model; do /tmp/v117 "$seed" "$mode" "$model"; done < reference-plan.txt > reference.csv
+          python3 scripts/kibitzer_v117_8192_report.py reference_check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v117-8192-reference
+          path: |
+            reference.csv
+            reference-plan.txt
+            reference-expected.json
+  shootout:
+    needs: reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile frozen four-arm harness
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/v117
+      - name: Evaluate 256 fresh matched seeds
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          models=(0 1 2 5 6 7 8)
+          : > tournaments.csv
+          for ((i=256*SHARD;i<256*(SHARD+1);++i)); do
+            for m in 0 1 2 3; do
+              /tmp/v117 "$((2601300000+i))" "$m" "${models[i%7]}" >> tournaments.csv
+            done
+          done
+          test "$(wc -l < tournaments.csv)" -eq 1024
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v117-8192-shard-${{ matrix.shard }}
+          path: tournaments.csv
+  aggregate:
+    needs: shootout
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: v117-8192-shard-*
+          path: results
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_8192_report.py report | tee v117-8192-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v117-8192-summary
+          path: |
+            v117-paired.csv
+            v117-8192-report.txt
