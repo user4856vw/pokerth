@@ -40,13 +40,15 @@ static Move oldMove(Table t,int arm){
 }
 // Call, fold or an explicitly allowed single minraise. All subsequent
 // decisions in this restricted river experiment are terminal call/fold.
+static Table reconstruct(const Snapshot& x,const std::vector<Observation>& h);
 struct Policy {
-    Snapshot x;BoardCache cache;int v,arm;Mode mode;
+    Snapshot x;BoardCache cache;int v,arm;Mode mode;bool counterOnly;
     std::vector<Ranked> combos;
     std::array<Range,3> priors;
     std::map<std::vector<int>,Choice> memo;
     long long misses=0,hits=0;double computeMs=0,maxMs=0;
-    explicit Policy(const Snapshot& s,int a,Mode m):x(s),cache(s.t.board),v(villain(s.t)),arm(a),mode(m){
+    explicit Policy(const Snapshot& s,int a,Mode m,bool onlyCounter=false):x(s),cache(s.t.board),v(villain(s.t)),arm(a),mode(m),counterOnly(onlyCounter){
+        if(counterOnly&&mode!=D)throw std::runtime_error("counter-only requires incremental mode");
         if(a!=3&&a!=4)throw std::runtime_error("not a check plan");
         x.t=publicTable(s);
         const uint64_t mask=(1ULL<<x.a)|(1ULL<<x.b);
@@ -62,12 +64,15 @@ struct Policy {
     // Reconstruct from public history alone. Coarse sensitivity ignores
     // paid amount but never the observed action type or legal coercion.
     // Zero-mass scenarios are explicitly unsupported, not assigned EV 0.
-    std::pair<Table,std::vector<Scenario>> posterior(const std::vector<Observation>& h){
+    std::pair<Table,std::vector<Scenario>> posterior(const std::vector<Observation>& h,int auditModel=-1){
+        // Explicit model override is for read-only forensic diagnostics, never choose().
+        if(auditModel < -1 || auditModel > 6)throw std::runtime_error("invalid audit model");
+        const int firstModel=auditModel<0?0:auditModel,lastModel=auditModel<0?5:auditModel+1;
         Table t=publicTable(x);
         if(h.size()<=t.hist.size()||h.size()>t.hist.size()+5)throw std::runtime_error("unsupported history length");
         for(size_t k=0;k<t.hist.size();++k)if(!equivalent(h[k],t.hist[k]))throw std::runtime_error("changed public prefix");
         std::vector<Scenario> s;
-        for(int m=0;m<5;++m)for(int p=0;p<3;++p)for(bool coarse:{false,true}){
+        for(int m=firstModel;m<lastModel;++m)for(int p=0;p<3;++p)for(bool coarse:{false,true}){
             Scenario z{m,p,coarse,{}};for(auto c:priors[p])z.w.push_back(c.weight);
             s.push_back(std::move(z));
         }
@@ -75,7 +80,7 @@ struct Policy {
         for(size_t k=start;k<h.size();++k){
             const auto o=h[k];if(o.street!=3||(o.seat!=0&&o.seat!=v))throw std::runtime_error("not HU river suffix");
             if(o.seat==v){
-                for(int m=0;m<5;++m){
+                for(int m=firstModel;m<lastModel;++m){
                     std::vector<double> exact(combos.size()),coarse(combos.size());
                     Cost cost;
                     for(size_t i=0;i<combos.size();++i){
@@ -151,6 +156,18 @@ struct Policy {
         for(size_t k=x.t.hist.size();k<h.size();++k){key.push_back(h[k].seat);key.push_back(h[k].action);key.push_back(h[k].paid);}
         if(auto it=memo.find(key);it!=memo.end()){++hits;return it->second;}
         const auto start=Clock::now();++misses;
+        if(counterOnly){
+            const auto pub=reconstruct(x,h);
+            if(pub.price(0)<=0||pub.live()!=2||pub.deck[2*v]!=-1||pub.deck[2*v+1]!=-1)
+                throw std::runtime_error("invalid public priced state");
+            if(!pub.p[0].raised){
+                // First response frozen by construction. No posterior,
+                // no hypothetical raise tree, no fitted threshold.
+                Choice out;out.move=oldMove(pub,arm);
+                out.ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+                computeMs+=out.ms;maxMs=std::max(maxMs,out.ms);memo.emplace(key,out);return out;
+            }
+        }
         auto [t,scenarios]=posterior(h);
         if(t.deck[2*v]!=-1||t.deck[2*v+1]!=-1||t.price(0)<=0||t.live()!=2)throw std::runtime_error("invalid priced state");
         Choice out;const Move old=oldMove(t,arm);out.move=old;
@@ -312,6 +329,7 @@ static void fixture(const Snapshot& x,int arm,int bet,int raise,int counter){
     }
 }
 }
+#ifndef KIBITZER_SEQUENTIAL_ABLATION_NO_MAIN
 int main(int argc,char** argv){
     HandEvaluator::init();
     if(argc==3&&std::string(argv[1])=="fixtures"){
@@ -359,3 +377,5 @@ int main(int argc,char** argv){
         for(int a=0;a<5;++a)std::cerr<<"COST "<<x.t.seed<<" "<<x.t.hand<<" "<<x.ordinal<<" "<<a<<" "<<p[a]->misses<<" "<<p[a]->hits<<" "<<p[a]->computeMs<<" "<<p[a]->maxMs<<"\n";
     }
 }
+
+#endif
