@@ -1,0 +1,135 @@
+name: V11.6 A1 QQ KK correction validation
+on:
+  push:
+    branches: [experiment/kibitzer-v116-A-pairs-only]
+    paths:
+      - 'tests/kibitzer/kibitzer_factorial_ab.h'
+      - 'tests/kibitzer/benchmark_v116_a1_pairs.cpp'
+      - 'scripts/kibitzer_v116_a1_report.py'
+      - '.github/workflows/kibitzer-v116-a1.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      local_ok: ${{ steps.assess.outputs.local_ok }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-local-plan
+          run-id: 47203050573
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-local-0
+          run-id: 47203050573
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: previous
+      - name: Freeze QQ and KK fixture subset
+        run: python3 scripts/kibitzer_v116_a1_report.py plan
+      - name: Compile isolated seeded replay
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_a1.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_a1_pairs.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_a1.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/a1
+      - name: Verify unchanged baseline
+        run: |
+          set -euo pipefail
+          cp previous/original.csv original.csv
+          : > hooked.csv
+          for i in 0 1 2 3; do
+            /tmp/a1 "$((2600900000+i))" 0 0 >> hooked.csv
+          done
+          python3 scripts/kibitzer_v116_a1_report.py baseline
+      - name: Verify geometry and independent conditional replication
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/a1 local a1-plan.txt > a1-local.csv 2> a1-local-log.txt
+          cat a1-local-log.txt
+      - id: assess
+        run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_a1_report.py local | tee a1-local-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a1-local-summary
+          path: |
+            a1-plan.json
+            a1-plan.txt
+            a1-local.csv
+            a1-local-log.txt
+            a1-local-report.txt
+            original.csv
+            hooked.csv
+  smoke:
+    needs: local
+    if: ${{ needs.local.outputs.local_ok == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile A1 tournament harness
+        run: |
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_a1_pairs.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/a1
+      - name: Replay 32 fresh matched pairs
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          models=(0 1 2 5 6)
+          : > tournaments.csv
+          for ((i=32*SHARD;i<32*(SHARD+1);++i)); do
+            for m in 0 1; do
+              /tmp/a1 "$((2601100000+i))" "$m" "${models[i%5]}" >> tournaments.csv
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a1-smoke-${{ matrix.shard }}
+          path: tournaments.csv
+  aggregate:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: a1-smoke-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_a1_report.py smoke | tee a1-smoke-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a1-smoke-summary
+          path: |
+            a1-smoke-report.txt
+            paired-tournaments.csv
