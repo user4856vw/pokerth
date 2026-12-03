@@ -9,7 +9,7 @@ def output(name,value):
     if os.getenv("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"],"a") as f:print(f"{name}={str(value).lower()}",file=f)
 def local():
-    m=json.load(open("local-plan.json"));cases={r["id"]:r for r in m["cases"]};d={}
+    plan=json.load(open("local-plan.json"));cases={r["id"]:r for r in plan["cases"]};d={}
     for path in glob.glob("local-results*.csv"):
         for row in csv.reader(open(path)):
             if not row or row[0]!="LOCAL_RESULT":continue
@@ -45,7 +45,7 @@ def local():
         # Gate a costly pilot on positive descriptive mean in every cohort
         # and no clearly adverse individual case. Not a promotion test.
         gates[phase]=all(x["mean"]>0 for x in qs) and not any(z["hi3"]<0 for i in ids for z in results[i].values())
-    for g in m["strata"]:
+    for g in plan["strata"]:
         ids=[i for i,r in cases.items() if r["phase"]=="B" and r["stratum"]==g["stratum"]]
         for model in (0,7,8):
             emit("B_STRATUM",dict(**g,model=model,**stats([results[i][0,model]["mean"] for i in ids])))
