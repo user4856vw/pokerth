@@ -1,7 +1,7 @@
 // B3a: public-state-only two independent P0 diagnostics.
-#define main b3_previous_main
+#define KIBITZER_B3_NO_MAIN
 #include "benchmark_v116_b3.cpp"
-#undef main
+#undef KIBITZER_B3_NO_MAIN
 namespace B3A {
 using namespace FrequencyDiscovery;
 static constexpr int blocks=8,boards=32,draws=192;

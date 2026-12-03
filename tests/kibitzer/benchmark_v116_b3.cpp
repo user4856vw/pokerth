@@ -75,6 +75,7 @@ static void run(const Case& c){
     }
 }
 }
+#ifndef KIBITZER_B3_NO_MAIN
 int main(int argc,char** argv){
     if(argc!=3)return 2;
     HandEvaluator::init();std::ifstream in(argv[1]);if(!in)throw std::runtime_error("missing grid");
@@ -88,3 +89,5 @@ int main(int argc,char** argv){
     if(n!=169)throw std::runtime_error("unexpected shard count");
     std::cerr<<"B3 COMPLETE "<<shard<<" classes "<<n<<"\n";
 }
+
+#endif // KIBITZER_B3_NO_MAIN
