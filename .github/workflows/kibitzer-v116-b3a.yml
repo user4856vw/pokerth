@@ -1,0 +1,125 @@
+name: V11.6 B3a adversarial shove and HU minraise
+on:
+  push:
+    branches: [experiment/kibitzer-v116-b3a-shove-hu]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_b3a.cpp'
+      - 'scripts/kibitzer_v116_b3a_report.py'
+      - '.github/workflows/kibitzer-v116-b3a.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frequency-census
+          path: census
+          run-id: 47126095842
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: b3-plan
+          path: original
+          run-id: 47211621334
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v116_b3a_report.py plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b3a-plan
+          path: |
+            minraise-plan.txt
+            minraise-plan.json
+            original/b3-plan.txt
+            original/b3-plan.json
+  compute:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: b3a-plan
+      - name: Compile isolated seeded reference
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_b3a.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_b3a.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_b3a.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/b3a
+      - name: Adversarial calling range bound
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/b3a shove original/b3-plan.txt "$SHARD" > "shove-$SHARD.csv" 2> "shove-resource-$SHARD.txt"
+          cat "shove-resource-$SHARD.txt"
+      - name: Independent HU minimum-raise continuation
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/b3a minraise minraise-plan.txt "$SHARD" > "minraise-$SHARD.csv" 2> "minraise-resource-$SHARD.txt"
+          cat "minraise-resource-$SHARD.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b3a-compute-${{ matrix.shard }}
+          path: |
+            shove-*.csv
+            minraise-*.csv
+            *resource-*.txt
+  aggregate:
+    needs: compute
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: b3a-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: b3a-compute-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: b3-summary
+          path: previous
+          run-id: 47211621334
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: |
+          set -euo pipefail
+          cp previous/b3-classification.json original/
+          python3 scripts/kibitzer_v116_b3a_report.py report | tee b3a-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b3a-summary
+          path: |
+            original/b3-plan.json
+            minraise-plan.json
+            shove-bounds.json
+            minraise-results.json
+            b3a-report.txt
