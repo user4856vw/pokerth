@@ -1,0 +1,251 @@
+name: V11.6 A/B gated factorial validation
+on:
+  push:
+    branches: [experiment/kibitzer-v116-factorial-ab]
+    paths:
+      - 'tests/kibitzer/kibitzer_factorial_ab.h'
+      - 'tests/kibitzer/benchmark_v116_factorial_ab.cpp'
+      - 'scripts/kibitzer_v116_factorial_plan.py'
+      - 'scripts/kibitzer_v116_factorial_report.py'
+      - '.github/workflows/kibitzer-v116-factorial-ab.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frequency-census
+          path: census
+          run-id: 47126095842
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: preflop-frequency-discovery-summary
+          path: discovery
+          run-id: 47139725241
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: preflop-p0-summary
+          path: p0
+          run-id: 47200094353
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v116_factorial_plan.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ab-local-plan
+          path: |
+            local-plan.txt
+            local-plan.json
+  local:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-local-plan
+      - name: Compile isolated seeded reference
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_ab.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_factorial_ab.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_ab.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/ab
+      - name: Local fixtures and independent response stress
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/ab local local-plan.txt "$SHARD" > "local-results-$SHARD.csv" 2> "local-log-$SHARD.txt"
+          cat "local-log-$SHARD.txt"
+      - name: Baseline equivalence on four seeds
+        if: ${{ matrix.shard == 0 }}
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_river_exact_optimized.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/original
+          for i in 0 1 2 3; do
+            /tmp/original tournament "$((900000+i))" 116 >> original.csv 2> /dev/null
+            /tmp/ab "$((2600900000+i))" 0 0 >> hooked.csv
+          done
+          python3 scripts/kibitzer_v116_factorial_report.py baseline
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ab-local-${{ matrix.shard }}
+          path: |
+            local-results-*.csv
+            local-log-*.txt
+            original.csv
+            hooked.csv
+  local_gate:
+    needs: local
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      local_ok: ${{ steps.assess.outputs.local_ok }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-local-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ab-local-[0-3]
+          merge-multiple: true
+      - id: assess
+        run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_factorial_report.py local | tee local-report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ab-local-summary
+          path: |
+            local-plan.json
+            local-report.txt
+            local-gate.json
+  smoke:
+    needs: local_gate
+    if: ${{ needs.local_gate.outputs.local_ok == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile factorial harness
+        run: |
+          set -euo pipefail
+          # Link the same native equity implementation, with an inactive
+          # research shim required only by the included local replay code.
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_ab.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_factorial_ab.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_ab.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/ab
+      - name: 32 matched tournament seeds per shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          models=(0 5 6 7 8 0 7 8)
+          for ((i=32*SHARD;i<32*(SHARD+1);++i)); do
+            for m in 0 1 2 3; do
+              /tmp/ab "$((2600900000+i))" "$m" "${models[i%8]}" >> tournaments.csv
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ab-smoke-${{ matrix.shard }}
+          path: tournaments.csv
+  smoke_gate:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      smoke_ok: ${{ steps.assess.outputs.smoke_ok }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ab-smoke-*
+          path: results
+      - id: assess
+        run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_factorial_report.py smoke | tee smoke-report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factorial-smoke-summary
+          path: |
+            smoke-report.txt
+            paired-tournaments.csv
+  pilot:
+    needs: smoke_gate
+    if: ${{ needs.smoke_gate.outputs.smoke_ok == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile factorial harness
+        run: |
+          g++ -std=c++20 -O3 -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_factorial_ab.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/ab
+      - name: 128 matched tournament seeds per shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          models=(0 5 6 7 8 0 7 8)
+          for ((i=128*SHARD;i<128*(SHARD+1);++i)); do
+            for m in 0 1 2 3; do
+              /tmp/ab "$((2601000000+i))" "$m" "${models[i%8]}" >> tournaments.csv
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ab-pilot-${{ matrix.shard }}
+          path: tournaments.csv
+  aggregate:
+    needs: pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ab-pilot-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_factorial_report.py pilot | tee pilot-report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factorial-pilot-summary
+          path: |
+            pilot-report.txt
+            paired-tournaments.csv

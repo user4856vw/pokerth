@@ -26,6 +26,9 @@ void Tools::GetRand(int lo,int hi,unsigned n,int* out){
     std::uniform_int_distribution<int> d(lo,hi);for(unsigned i=0;i<n;++i)out[i]=d(botRng);
 }
 void Tools::ShuffleArrayNonDeterministic(int* a,unsigned n){std::shuffle(a,a+n,botRng);}
+#ifdef KIBITZER_FACTORIAL_AB
+#include "kibitzer_factorial_ab.h"
+#endif
 struct Player{int cash=5000,set=0,total=0,action=0,actedAt=-1;bool live=true,raised=false,paidRiver=false;};
 // The solver boundary accepts only public betting state and the hero's
 // private cards. No live Table or deck crosses this interface.
@@ -72,6 +75,18 @@ struct Table{
     bool exactHeroRiver=false;
     bool shadowExactPolicy=false,applyExactPolicy=false;
     int opponentModel=0;
+#ifdef KIBITZER_FACTORIAL_AB
+    int abMode=0,abA=0,abB=0,stressFolds=0,stressCalls=0,stressRaises=0;
+    FactorialAB::Public abPublic()const{
+        int opponents=0;bool all=false,bbOnly=false;
+        for(int i=1;i<10;++i)if(p[i].live){++opponents;all|=p[i].cash==0;bbOnly=i==bbi;}
+        const bool unopened=std::all_of(hist.begin(),hist.end(),[](const auto& o){
+            return o.street==0&&o.action==1&&o.paid==0;});
+        return {deck[0],deck[1],bb,price(0),p[0].cash,p[0].set,high,pot(),minRaise(0),
+            canRaise(0)?p[0].cash:0,opponents,KibitzerStrategy::preflopPriceIncreases(hist),
+            all,p[0].raised,sb==0,bbOnly&&opponents==1,unopened};
+    }
+#endif
     bool forcePending=false,checkRaisePending=false,checkCallPending=false;
 #ifdef KIBITZER_CALIBRATION_SMOKE
     bool calibrationCheckRaise=false;
@@ -218,6 +233,19 @@ struct Table{
             result.fourVeto+=v115.action!=d.action||v115.amount!=d.amount;
             if(version==115||version==116)d=v115;
         }
+#ifdef KIBITZER_FACTORIAL_AB
+        if(!street&&abMode){
+            auto z=FactorialAB::choose(abPublic(),legacy,d,abMode);
+            if(z.action!=d.action||z.amount!=d.amount){
+                if(z.action!=Action::Raise||!canRaise(0)||z.amount<minRaise(0)||z.amount>p[0].cash)
+                    throw std::runtime_error("AB illegal candidate");
+                if(std::string_view(z.reason)=="AB-A-geometry-minraise")++abA;
+                else if(std::string_view(z.reason)=="AB-B-unopened-SB-potraise")++abB;
+                else throw std::runtime_error("AB unknown intervention");
+                d=z;
+            }
+        }
+#endif
         // Every hero decision recorded using only the public snapshot.
         // No unseen board cards or villain hole cards in policy inputs.
         // Flag diagnostic opportunities, not proven mistakes.
@@ -311,6 +339,25 @@ struct Table{
             AiDecision d;d.action=eq.equity*(double(eligible)+price(i))>=price(i)?PLAYER_ACTION_CALL:PLAYER_ACTION_FOLD;
             return d;
         }
+#ifdef KIBITZER_FACTORIAL_AB
+        // Independent, deliberately simple opponent RESPONSE hypotheses.
+        // Own cards and public price only. The old HU rank table is an
+        // equity proxy versus uniformly random cards, NOT a known hero hand.
+        // Apply to BB vs hero SB preflop; otherwise ordinary native policy.
+        if((opponentModel==7||opponentModel==8)&&street==0&&sb==0&&i==bbi&&live()==2&&
+           p[0].live&&price(i)>0){
+            const int pr=price(i),eligible=pot()-std::max(0,high-p[i].set-p[i].cash);
+            const double e=KibitzerEmpirical::preflopRank(s.holeCards[0],s.holeCards[1])/10000.;
+            AiDecision d{};
+            // Equal additional matched contributions break even at 50%
+            // showdown equity; aggressive stress ignores future realization.
+            if(opponentModel==8&&e>.5&&canRaise(i)){
+                d.action=PLAYER_ACTION_RAISE;d.raise=std::max(0,minRaise(i)-pr);++stressRaises;
+            }else if(e*(eligible+pr)>=pr){d.action=PLAYER_ACTION_CALL;++stressCalls;}
+            else{d.action=PLAYER_ACTION_FOLD;++stressFolds;}
+            return d;
+        }
+#endif
         return AiEngine4::decide(s,personality);
     }
     void betting(int first){
