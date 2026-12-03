@@ -1,0 +1,30 @@
+name: V11.6 G2 G3 observable calibration diagnostic
+on:
+  push:
+    branches: [experiment/kibitzer-v116-model-calibration]
+    paths:
+      - 'scripts/kibitzer_v116_calibration.py'
+      - 'scripts/test_kibitzer_v116_calibration.py'
+      - 'scripts/benchmark_kibitzer_v116_calibration.py'
+      - '.github/workflows/kibitzer-v116-model-calibration.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test_kibitzer_v116_calibration.py
+      - name: Controlled synthetic sequences (no tournament collection)
+        run: |
+          set -o pipefail
+          /usr/bin/time -v python3 scripts/benchmark_kibitzer_v116_calibration.py --hands 96 --replications 8 --alpha 0.05 2> resources.txt | tee calibration-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: calibration-diagnostic
+          path: |
+            calibration-report.txt
+            calibration-details.json
+            resources.txt
