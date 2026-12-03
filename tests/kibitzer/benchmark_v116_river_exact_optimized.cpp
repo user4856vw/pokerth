@@ -348,7 +348,13 @@ struct Table{
         // equity proxy versus uniformly random cards, NOT a known hero hand.
         // Apply to BB vs hero SB preflop; otherwise ordinary native policy.
         if((opponentModel==7||opponentModel==8)&&street==0&&sb==0&&i==bbi&&live()==2&&
-           p[0].live&&price(i)>0){
+           p[0].live&&(
+#ifdef KIBITZER_B3_STRESS_LIMP
+           price(i)>=0
+#else
+           price(i)>0
+#endif
+           )){
             const int pr=price(i),eligible=pot()-std::max(0,high-p[i].set-p[i].cash);
             const double e=KibitzerEmpirical::preflopRank(s.holeCards[0],s.holeCards[1])/10000.;
             AiDecision d{};
@@ -356,6 +362,7 @@ struct Table{
             // showdown equity; aggressive stress ignores future realization.
             if(opponentModel==8&&e>.5&&canRaise(i)){
                 d.action=PLAYER_ACTION_RAISE;d.raise=std::max(0,minRaise(i)-pr);++stressRaises;
+            }else if(!pr){d.action=PLAYER_ACTION_CHECK;
             }else if(e*(eligible+pr)>=pr){d.action=PLAYER_ACTION_CALL;++stressCalls;}
             else{d.action=PLAYER_ACTION_FOLD;++stressFolds;}
             return d;
