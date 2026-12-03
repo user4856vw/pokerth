@@ -15,3 +15,13 @@ a shard differs with partitioning; no claim of common response RNG.
 Report selected cases and distinct tournaments, not just check-raise
 intent as an executed raise. A failed gate does not authorize relaxing it.
 No release changes. Timing is CI only.
+
+## Infrastructure recovery
+Original run 47046389577: all 128 collection jobs succeeded and all
+128 unexpired snapshot artifacts verified via paginated REST listing.
+Replay requested the old response-snapshots-* name, not the uploaded
+response-replication-snapshots-* name. No replay executed.
+Resume workflow downloads original immutable collection artifacts by
+explicit run ID using actions:read and github.token. Verify 256 expected
+unique seeds and public snapshot identity per shard before replay.
+No collection rerun, no solver/selector/report threshold change.
