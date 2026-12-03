@@ -1,0 +1,105 @@
+name: V11.6 frequency-first preflop counterfactual discovery
+on:
+  push:
+    branches: [experiment/kibitzer-v116-preflop-frequency-discovery]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_preflop_frequency_discovery.cpp'
+      - 'scripts/kibitzer_v116_preflop_frequency_sample.py'
+      - 'scripts/kibitzer_v116_preflop_frequency_report.py'
+      - '.github/workflows/kibitzer-v116-preflop-frequency-discovery.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: frequency-census
+          path: census
+          run-id: 47126095842
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Freeze selection without using payoffs
+        run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v116_preflop_frequency_sample.py census
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preflop-frequency-selection
+          path: |
+            selected-states.txt
+            selection.json
+  replay:
+    needs: select
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: preflop-frequency-selection
+      - name: Compile isolated seeded native replay
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_discovery.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_preflop_frequency_discovery.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_discovery.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/preflop-frequency
+      - name: Bounded paired discovery
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/preflop-frequency selected-states.txt "$SHARD" 12 > outcomes.csv 2> resources.txt
+          cat resources.txt
+          wc -l outcomes.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preflop-frequency-shard-${{ matrix.shard }}
+          path: |
+            outcomes.csv
+            resources.txt
+  aggregate:
+    needs: replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: preflop-frequency-selection
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: preflop-frequency-shard-*
+          path: results
+      - run: |
+          set -o pipefail
+          python3 scripts/kibitzer_v116_preflop_frequency_report.py | tee report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preflop-frequency-discovery-summary
+          path: |
+            report.txt
+            selection.json
+            selected-states.txt
+            case-profiles.json
+            ranked-cases.json
