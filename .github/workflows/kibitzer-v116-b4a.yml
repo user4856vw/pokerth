@@ -1,0 +1,86 @@
+name: V11.6 B4a continuous robust HU shove bounds
+on:
+  push:
+    branches: [experiment/kibitzer-v116-b4a-certified-hu-shove]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_b4a_bounds.cpp'
+      - 'tests/kibitzer/kibitzer_b4a_hu_shove.h'
+      - 'tests/kibitzer/benchmark_v116_b4a_guard.cpp'
+      - 'scripts/kibitzer_v116_b4a_report.py'
+      - '.github/workflows/kibitzer-v116-b4a.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bounds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile isolated showdown sampler
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -Wall -Wextra -I src/engine/local_engine \
+            tests/kibitzer/benchmark_v116_b4a_bounds.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/b4a
+      - name: Sample both independent replications
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/b4a "$SHARD" > "bounds-$SHARD.csv" 2> "resource-$SHARD.txt"
+          cat "resource-$SHARD.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b4a-bounds-${{ matrix.shard }}
+          path: |
+            bounds-*.csv
+            resource-*.txt
+  verify:
+    needs: bounds
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: b4a-bounds-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: frequency-census
+          path: census
+          run-id: 47126095842
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Independently validate arithmetic and generate research-only table
+        run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v116_b4a_report.py table | tee b4a-table-report.txt
+      - name: Verify C++ guard, suit symmetries and integer-chip boundaries
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra -I . \
+            tests/kibitzer/benchmark_v116_b4a_guard.cpp -o /tmp/b4a-guard
+          /tmp/b4a-guard | tee b4a-guard-report.txt
+      - name: Count opportunities on frozen baseline public-state census
+        run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v116_b4a_report.py census | tee b4a-census-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b4a-summary
+          path: |
+            b4a-caps.json
+            b4a_caps_generated.h
+            b4a-census.json
+            b4a-table-report.txt
+            b4a-guard-report.txt
+            b4a-census-report.txt
