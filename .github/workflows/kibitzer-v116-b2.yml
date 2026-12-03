@@ -1,0 +1,121 @@
+name: V11.6 B2 response sensitivity and identifiability
+on:
+  push:
+    branches: [experiment/kibitzer-v116-b2-identifiability]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_b2.cpp'
+      - 'scripts/kibitzer_v116_b2_report.py'
+      - '.github/workflows/kibitzer-v116-b2.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ab-local-plan
+          run-id: 47203050573
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v116_b2_report.py plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b2-plan
+          path: |
+            b2-plan.txt
+            b2-plan.json
+  diagnostic:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        kind: [response,journal]
+        shard: [0,1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: b2-plan
+      - name: Compile isolated replay and observer
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_b2.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_b2.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_b2.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/b2
+      - name: Collect response-conditional payoff surfaces
+        if: ${{ matrix.kind == 'response' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/b2 local b2-plan.txt "$SHARD" > "response-$SHARD.csv" 2> "resource-$SHARD.txt"
+          cat "resource-$SHARD.txt"
+      - name: Replay saved A1 baseline seeds; observe full public histories
+        if: ${{ matrix.kind == 'journal' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          models=(0 1 2 5 6)
+          for ((i=64*SHARD;i<64*(SHARD+1);++i)); do
+            /tmp/b2 "$((2601100000+i))" "${models[i%5]}" "journal-$SHARD.csv" >> "baseline-$SHARD.csv"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-raw-${{ matrix.kind }}-${{ matrix.shard }}
+          path: |
+            response-*.csv
+            resource-*.txt
+            journal-*.csv
+            baseline-*.csv
+  aggregate:
+    needs: diagnostic
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: b2-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: b2-raw-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: a1-smoke-summary
+          run-id: 47204595200
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          path: reference
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v116_b2_report.py response | tee b2-response-report.txt
+          python3 scripts/kibitzer_v116_b2_report.py journal | tee b2-journal-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: b2-summary
+          path: |
+            b2-plan.json
+            b2-surfaces.json
+            b2-observation-budget.json
+            b2-response-report.txt
+            b2-journal-report.txt

@@ -58,6 +58,9 @@ struct FrequencyPublic{
 };
 static void frequencyRecord(const FrequencyPublic&);
 #endif
+#ifdef KIBITZER_B2_JOURNAL
+static void b2Journal(uint32_t seed,int hand,int bb,int sb,int bbi,const std::vector<Observation>& hist);
+#endif
 struct Result{int place=0,hands=0,turn=0,river=0,bbV11=0,fourEligible=0,fourVeto=0,decisions=0;
     int exactEligible=0,exactSelected=0,lead=0,forcedCall=0,forcedRaise=0,raiseUnavailable=0;
     double bb=0,exactMs=0,maxExactMs=0;
@@ -480,6 +483,9 @@ struct Table{
                 betting(next(dealer));
             }
             settle();
+#ifdef KIBITZER_B2_JOURNAL
+            b2Journal(seed,hand,bb,sb,bbi,hist);
+#endif
 #ifdef KIBITZER_CALIBRATION_SMOKE
             calibrationEnd(hist,p[0].cash);
 #endif
