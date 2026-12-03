@@ -1,0 +1,32 @@
+name: V11.6 G2a G3a change-aware calibration diagnostic
+on:
+  push:
+    branches: [experiment/kibitzer-v116-change-calibration]
+    paths:
+      - 'scripts/kibitzer_v116_change_calibration.py'
+      - 'scripts/test_kibitzer_v116_change_calibration.py'
+      - 'scripts/benchmark_kibitzer_v116_change_calibration.py'
+      - '.github/workflows/kibitzer-v116-change-calibration.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 scripts/test_kibitzer_v116_calibration.py
+          python3 scripts/test_kibitzer_v116_change_calibration.py
+      - name: Paired and longer synthetic sequences and resource scaling
+        run: |
+          set -o pipefail
+          /usr/bin/time -v python3 scripts/benchmark_kibitzer_v116_change_calibration.py --order 12 --hazard-nodes 8 --alpha 0.05 2> resources.txt | tee change-calibration-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: change-calibration-diagnostic
+          path: |
+            change-calibration-report.txt
+            change-calibration-details.json
+            resources.txt
