@@ -18,16 +18,16 @@ static Input sample(int field,int hd,int vd,int bb,bool sparse=false){
 }
 static bool changes(const Input& x){
     Decision f{Action::Fold,0,true,"baseline"};
-    auto d=apply(f,f,f,x);return d.action==Action::Call&&d.amount==x.price;
+    auto d=KibitzerV116::apply(f,f,f,x);return d.action==Action::Call&&d.amount==x.price;
 }
 int main(){
     for(int f:{6,8,10})for(int h:{6,7,8,9,10})for(int v:{6,8,10,12,20,40})for(int bb:{20,400,1280})for(bool sparse:{false,true}){
         auto x=sample(f,h,v,bb,sparse);assert(changes(x));x.b=7;assert(changes(x));
         Decision fold{Action::Fold,0,true,"base"},call{Action::Call,bb,true,"base"},raise{Action::Raise,2*bb,true,"base"};
-        assert(apply(call,fold,fold,x).action==Action::Call);
-        assert(apply(raise,fold,fold,x).action==Action::Raise);
-        assert(apply(fold,call,fold,x).action==Action::Fold);
-        assert(apply(fold,fold,call,x).action==Action::Fold);
+        assert(KibitzerV116::apply(call,fold,fold,x).action==Action::Call);
+        assert(KibitzerV116::apply(raise,fold,fold,x).action==Action::Raise);
+        assert(KibitzerV116::apply(fold,call,fold,x).action==Action::Fold);
+        assert(KibitzerV116::apply(fold,fold,call,x).action==Action::Fold);
     }
     auto x=sample(6,8,20,400);x.b=19;assert(!changes(x));
     x=sample(6,8,20,400);x.b=8;assert(!changes(x));
