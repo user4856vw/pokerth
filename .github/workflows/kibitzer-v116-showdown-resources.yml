@@ -1,0 +1,135 @@
+name: V11.6 censored showdown and bounded resources
+on:
+  push:
+    branches: [experiment/kibitzer-v116-showdown-resources]
+    paths:
+      - 'scripts/kibitzer_v116_censored_ev.py'
+      - 'scripts/test_kibitzer_v116_censored_ev.py'
+      - 'scripts/benchmark_kibitzer_v116_censored_ev.py'
+      - 'scripts/generate_kibitzer_v116_grid_oracle.py'
+      - 'scripts/check_kibitzer_v116_resources.py'
+      - 'tests/kibitzer/kibitzer_calibration_grid.h'
+      - 'tests/kibitzer/kibitzer_river_partition_cache.h'
+      - 'tests/kibitzer/kibitzer_river_uncertain_models.h'
+      - 'tests/kibitzer/benchmark_v116_resource_kernel.cpp'
+      - 'tests/kibitzer/benchmark_v116_uncertain_likelihood.cpp'
+      - '.github/workflows/kibitzer-v116-showdown-resources.yml'
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python mathematical tests and fixed logging diagnostic
+        run: |
+          set -o pipefail
+          python3 scripts/test_kibitzer_v116_calibration.py
+          python3 scripts/test_kibitzer_v116_change_calibration.py
+          python3 scripts/test_kibitzer_v116_censored_ev.py
+          python3 scripts/benchmark_kibitzer_v116_censored_ev.py | tee censor-report.txt
+      - name: C++ standalone numerical kernel, Python oracle, separate resource processes
+        run: |
+          set -o pipefail
+          python3 scripts/generate_kibitzer_v116_grid_oracle.py
+          g++ -std=c++20 -O3 -Wall -Wextra tests/kibitzer/benchmark_v116_resource_kernel.cpp -o /tmp/resource-kernel
+          {
+            /tmp/resource-kernel oracle grid-fixtures.txt
+            /tmp/resource-kernel full
+            /tmp/resource-kernel compact
+            /tmp/resource-kernel grid
+          } | tee host-resource-report.txt
+          python3 scripts/check_kibitzer_v116_resources.py cache host-resource-report.txt
+      - name: Existing five public-state fixture audit with compact cache
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) seed=researchEquitySeed;\n\t"+token)
+          Path("/tmp/equitycalculator_audit.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_uncertain_likelihood.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_audit.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/uncertain-river
+          /usr/bin/time -v /tmp/uncertain-river tests/kibitzer/fixtures/v116_counter_incremental_negative_states.txt 128 2> selected-resources.txt | tee selected-report.txt
+          python3 scripts/check_kibitzer_v116_resources.py selected selected-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: showdown-host-diagnostic
+          path: |
+            censor-report.txt
+            censor-details.json
+            host-resource-report.txt
+            selected-report.txt
+            selected-resources.txt
+            grid-fixtures.txt
+  emulator:
+    needs: host
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require accelerated emulator; no software fallback
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="$(printenv ANDROID_SDK_ROOT || printenv ANDROID_HOME)"
+          test -d "$sdk"
+          echo "SDK=$sdk" >> "$GITHUB_ENV"
+          "$sdk/emulator/emulator" -accel-check
+      - name: Prepare official Android x86_64 system image and NDK kernel
+        run: |
+          set -euo pipefail
+          sdkmanager="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$SDK/cmdline-tools/latest/bin/avdmanager"
+          image="system-images;android-35;google_apis;x86_64"
+          "$sdkmanager" --install "$image"
+          ndk="$(find "$SDK/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -n "$ndk"
+          clang="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android28-clang++"
+          test -x "$clang"
+          "$clang" --version
+          "$clang" -std=c++20 -O3 -Wall -Wextra -static-libstdc++ tests/kibitzer/benchmark_v116_resource_kernel.cpp -o /tmp/android-resource-kernel
+          python3 scripts/generate_kibitzer_v116_grid_oracle.py
+          "$avdmanager" create avd --force -n kibitzer_resources -k "$image" <<< no
+      - name: Boot and measure native kernels inside Android
+        run: |
+          set -euo pipefail
+          adb="$SDK/platform-tools/adb"
+          "$SDK/emulator/emulator" -avd kibitzer_resources -port 5554 -no-window -no-audio -no-snapshot \
+            -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 -accel on > emulator-boot.txt 2>&1 &
+          trap '"$adb" -s emulator-5554 emu kill || true' EXIT
+          timeout 150 "$adb" -s emulator-5554 wait-for-device
+          for i in $(seq 1 90); do
+            if [ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          "$adb" -s emulator-5554 shell getprop ro.build.version.sdk
+          "$adb" -s emulator-5554 shell getprop ro.product.cpu.abi
+          "$adb" -s emulator-5554 push /tmp/android-resource-kernel /data/local/tmp/kibitzer-resource
+          "$adb" -s emulator-5554 push grid-fixtures.txt /data/local/tmp/grid-fixtures.txt
+          "$adb" -s emulator-5554 shell chmod 755 /data/local/tmp/kibitzer-resource
+          {
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource oracle /data/local/tmp/grid-fixtures.txt
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource full
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource compact
+            "$adb" -s emulator-5554 shell /data/local/tmp/kibitzer-resource grid
+          } | tr -d '\r' | tee android-resource-report.txt
+          grep -q '^ORACLE PASS' android-resource-report.txt
+          python3 scripts/check_kibitzer_v116_resources.py cache android-resource-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-resource-diagnostic
+          path: |
+            android-resource-report.txt
+            emulator-boot.txt

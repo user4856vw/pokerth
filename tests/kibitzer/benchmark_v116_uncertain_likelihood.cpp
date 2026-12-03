@@ -131,7 +131,8 @@ static void run(const Snapshot& x,int arm,int samples){
     // ensemble and generic separate; native-only constructed separately.
     Policy f(x,arm,D,true);
     Engine sampled(x,arm,"native"),generic(x,arm,"generic"),ensemble(x,arm,"ensemble");
-    Context diag(f.cache);Generic ignorance(false),rank(true);
+    Context diag(f.cache),referenceDiag(f.cache,true);Generic ignorance(false),rank(true);
+    int exactChecks=0;double maxLogError=0.;
     int v=f.v;
     std::map<std::tuple<int,int,std::vector<int>>,std::vector<double>> diagnostics;
     for(int p=0;p<3;++p){
@@ -182,6 +183,13 @@ static void run(const Snapshot& x,int arm,int samples){
                     NativeSampled native(m);++nativePaths;
                     const double ol=pathLikelihood(x,v,c,t.hist,diag,nullptr,m);
                     const double nl=pathLikelihood(x,v,c,t.hist,diag,&native,m);
+                    const double ref=pathLikelihood(x,v,c,t.hist,referenceDiag,&native,m);
+                    if((nl==impossible)!=(ref==impossible))throw std::runtime_error("compact cache changed support");
+                    if(nl!=impossible){
+                        const double err=std::abs(nl-ref);maxLogError=std::max(maxLogError,err);
+                        if(err>1e-7)throw std::runtime_error("compact cache changed native likelihood");
+                    }
+                    ++exactChecks;
                     oldZero+=ol==impossible;newZero+=nl==impossible;
                     if(ol!=impossible){oldLog+=ol;++oldFinite;}
                     if(nl!=impossible){newLog+=nl;++newFinite;}
@@ -228,10 +236,12 @@ static void run(const Snapshot& x,int arm,int samples){
                 <<" old_log_sum "<<oldLog<<" sampled_log_sum "<<newLog<<" generic_log_sum "<<genericLog<<"\n";
         }
     }
+    std::cout<<"CACHE_EQUIVALENCE "<<x.t.seed<<" checks "<<exactChecks<<" max_log_error "<<maxLogError<<"\n";
     for(auto e:{&sampled,&generic,&ensemble})
         std::cout<<"COST "<<x.t.seed<<" "<<e->registry.front()->name()<<" models "<<e->registry.size()
             <<" queries "<<e->queries<<" ms "<<e->computeMs<<" max_ms "<<e->maxMs
-            <<" distributions "<<e->ctx.distributions.size()<<" cache_hits "<<e->ctx.hits<<"\n";
+            <<" partitions "<<e->ctx.compact.size()<<" scalars "<<e->ctx.compact.scalarCount()
+            <<" cache_hits "<<e->ctx.compact.hits<<" misses "<<e->ctx.compact.misses<<" evictions "<<e->ctx.compact.evictions<<"\n";
 }
 }
 int main(int argc,char** argv){

@@ -1,7 +1,7 @@
 #pragma once
 // Included after the existing public river adapter. No actual hero cards,
 // live opponent holding, evaluator personality or replay RNG enters a model.
-#include "kibitzer_river_log_likelihood.h"
+#include "kibitzer_river_partition_cache.h"
 namespace UncertainRiver {
 using namespace Ablation;
 using RiverLikelihood::impossible;
@@ -30,9 +30,12 @@ static void addMove(Evidence& e,const Table& t,int v,Move a,double logWeight,con
 struct Context{
     const BoardCache& board;
     std::map<std::tuple<int,int,bool>,Counts> counts;
-    std::map<std::pair<Counts,int>,RiverLikelihood::ScoreDistribution> distributions;
-    long long hits=0,misses=0;
-    explicit Context(const BoardCache& b):board(b){}
+    // The full cache is available ONLY for test-oracle comparisons.
+    std::map<std::pair<Counts,int>,RiverLikelihood::ScoreDistribution> referenceDistributions;
+    RiverLikelihood::PartitionCache compact;
+    bool reference;
+    explicit Context(const BoardCache& b,bool ref=false,std::size_t capacity=1024)
+        :board(b),compact(capacity),reference(ref){}
     Counts nativeCounts(const Ranked& c,bool raised){
         auto key=std::make_tuple(c.a,c.b,raised);
         if(auto it=counts.find(key);it!=counts.end())return it->second;
@@ -52,10 +55,14 @@ struct Context{
         for(size_t i=0;i<values.size();++i)out[values[i]]+=q+(i<r);
         return counts.emplace(key,out).first->second;
     }
-    const RiverLikelihood::ScoreDistribution& distribution(const Ranked& c,bool raised,int samples){
-        const auto key=std::make_pair(nativeCounts(c,raised),samples);
-        if(auto it=distributions.find(key);it!=distributions.end()){++hits;return it->second;}
-        ++misses;return distributions.try_emplace(key,key.first,samples).first->second;
+    std::vector<double> intervals(const Ranked& c,bool raised,int samples,const std::vector<int>& cuts){
+        const auto counts=nativeCounts(c,raised);
+        if(!reference)return compact.partition(counts,samples,cuts);
+        const auto key=std::make_pair(counts,samples);
+        auto it=referenceDistributions.try_emplace(key,counts,samples).first;
+        std::vector<double> out;
+        for(std::size_t i=1;i<cuts.size();++i)out.push_back(it->second.interval(cuts[i-1],cuts[i]-1));
+        return out;
     }
 };
 struct Model{
@@ -77,7 +84,6 @@ struct NativeSampled final:Model{
         const auto p=personality(id);const auto& q=t.p[v];
         const bool ip=!(t.p[0].cash>0&&t.p[0].action==0);
         const int raises=t.p[0].action==4||t.p[0].action==5;
-        const auto& d=ctx.distribution(c,pot>6LL*bb,samples);
         const double odds=price?double(price)/(pot+price):0;
         auto first=[&](double threshold,bool strict){
             int lo=0,hi=2*samples+1;
@@ -88,13 +94,22 @@ struct NativeSampled final:Model{
             return lo;
         };
         std::vector<int> cut{0,2*samples+1};
-        if(price==0){cut.push_back(first(.5*1.5/p.looseness,true));cut.push_back(first(.5*2.2,true));}
+        if(price==0){
+            if(ctx.reference)cut.push_back(first(.5*1.5/p.looseness,true));
+            else{
+                // Canonical partition shared across all supported native
+                // personalities; each model sums its own action intervals.
+                for(int m:{0,1,2,5,6})cut.push_back(first(.5*1.5/personality(m).looseness,true));
+            }
+            cut.push_back(first(.5*2.2,true));
+        }
         else {cut.push_back(first(odds,false));cut.push_back(first(.5*1.9,true));cut.push_back(first(.25,true));}
         std::sort(cut.begin(),cut.end());cut.erase(std::unique(cut.begin(),cut.end()),cut.end());
+        const auto masses=ctx.intervals(c,pot>6LL*bb,samples,cut);
         Evidence out;
         for(size_t k=1;k<cut.size();++k){
-            const int start=cut[k-1],end=cut[k]-1;
-            const double mass=d.interval(start,end);
+            const int start=cut[k-1];
+            const double mass=masses[k-1];
             if(mass==impossible)continue;
             const double e=double(start)/(2*samples);
             auto emit=[&](Move a,double pr=1.){
