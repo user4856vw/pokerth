@@ -1,0 +1,45 @@
+name: V11.6 sampled likelihood and model-independent support diagnostic
+on:
+  push:
+    branches: [experiment/kibitzer-v116-sampled-likelihood]
+    paths:
+      - 'tests/kibitzer/kibitzer_river_log_likelihood.h'
+      - 'tests/kibitzer/kibitzer_river_uncertain_models.h'
+      - 'tests/kibitzer/benchmark_v116_uncertain_likelihood.cpp'
+      - '.github/workflows/kibitzer-v116-sampled-likelihood.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gate regression tests
+        run: python3 scripts/test_kibitzer_v116_counter_gate.py
+      - name: Build research-only seeded native-equity adapter
+        run: |
+          set -eu
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) seed=researchEquitySeed;\n\t"+token)
+          Path("/tmp/equitycalculator_audit.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_uncertain_likelihood.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_audit.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/uncertain-river
+      - name: Numerical and five selected public-state tests
+        run: |
+          set -o pipefail
+          /usr/bin/time -v /tmp/uncertain-river tests/kibitzer/fixtures/v116_counter_incremental_negative_states.txt 128 2> resources.txt | tee uncertain-likelihood.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uncertain-likelihood-diagnostic
+          path: |
+            uncertain-likelihood.txt
+            resources.txt
