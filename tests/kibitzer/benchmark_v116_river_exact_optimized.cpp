@@ -44,6 +44,17 @@ static void calibrationBegin(const CalibrationPublic&);
 static Decision calibrationChoose(const CalibrationPublic&,const Decision&);
 static void calibrationEnd(const std::vector<Observation>&,int publicHeroCash);
 #endif
+#ifdef KIBITZER_FREQUENCY_AUDIT
+// All inputs are public (plus hero cards), captured before the legal
+// action is executed. No live Table/deck, bot personality or RNG.
+struct FrequencyPublic{
+    uint32_t seed;
+    int ordinal,hand,street,a,b,bb,dealer,sb,bbi,high,inc,price,minRaise,maxRaise,role;
+    Board board;std::array<Player,10> p;std::vector<Observation> hist;
+    Action action;int paid;
+};
+static void frequencyRecord(const FrequencyPublic&);
+#endif
 struct Result{int place=0,hands=0,turn=0,river=0,bbV11=0,fourEligible=0,fourVeto=0,decisions=0;
     int exactEligible=0,exactSelected=0,lead=0,forcedCall=0,forcedRaise=0,raiseUnavailable=0;
     double bb=0,exactMs=0,maxExactMs=0;
@@ -55,6 +66,9 @@ struct Table{
     uint32_t seed;bool v10=true;int version;Result result;int expectedChips=50000;
     Decision lastLegacy{Action::Fold,0,true,"uninitialized"},lastV7=lastLegacy;
     bool logging=true;
+#ifdef KIBITZER_FREQUENCY_AUDIT
+    int frequencyOrdinal=0;
+#endif
     bool exactHeroRiver=false;
     bool shadowExactPolicy=false,applyExactPolicy=false;
     int opponentModel=0;
@@ -336,6 +350,17 @@ struct Table{
             if(a==Action::Raise&&!canRaise(i))a=Action::Call;
             if(a==Action::Fold&&pr==0)a=Action::Check;
             if(a==Action::Check&&pr>0)throw std::runtime_error("priced check");
+#ifdef KIBITZER_FREQUENCY_AUDIT
+            if(i==0){
+                Board visible{{-1,-1,-1,-1,-1}};
+                const int n=street?street+2:0;
+                for(int k=0;k<n;++k)visible[k]=board[k];
+                const int actual=a==Action::Call?pr:
+                    a==Action::Raise?std::min(q.cash,std::max(minRaise(i),amount)):0;
+                frequencyRecord({seed,++frequencyOrdinal,hand,street,deck[0],deck[1],bb,dealer,sb,bbi,high,inc,
+                    pr,minRaise(0),canRaise(0)?q.cash:0,role(0),visible,p,hist,a,actual});
+            }
+#endif
             if(a==Action::Fold){q.live=false;act=1;}
             else if(a==Action::Check){act=2;}
             else if(a==Action::Call){paid=pr;pay(i,paid);act=q.cash==0?6:pr?3:2;if(street==3&&pr)q.paidRiver=true;}

@@ -1,0 +1,37 @@
+name: V11.6 frequency-first decision census
+on:
+  push:
+    branches: [experiment/kibitzer-v116-frequency-audit]
+    paths:
+      - 'tests/kibitzer/benchmark_v116_frequency_audit.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
+      - 'scripts/kibitzer_v116_frequency_report.py'
+      - '.github/workflows/kibitzer-v116-frequency-audit.yml'
+permissions:
+  contents: read
+jobs:
+  census:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile frozen V11.6 with public census hook
+        run: |
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v116_frequency_audit.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/frequency
+      - name: Replay only 128 baseline tournaments; no experimental arms
+        run: |
+          set -euo pipefail
+          mkdir -p census
+          for ((i=0;i<128;++i)); do
+            case $((i%4)) in 0|1) model=0;; 2) model=5;; 3) model=6;; esac
+            /tmp/frequency "$((2600700000+i))" "$model" census >> census/tournaments.csv
+          done
+          python3 scripts/kibitzer_v116_frequency_report.py census | tee census/report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frequency-census
+          path: census/
