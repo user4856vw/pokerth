@@ -84,8 +84,8 @@ int main(int argc,char** argv){
     const auto seed=std::uint32_t(std::stoul(argv[1]));int mode=std::stoi(argv[2]),model=std::stoi(argv[3]);
     if(mode<0||mode>3||!(model==0||model==5||model==6||model==7||model==8))return 2;
     Table t(seed,116);t.abMode=mode;t.opponentModel=model;t.applyExactPolicy=true;t.logging=false;
-    const auto start=Clock::now();auto r=t.run();
-    double ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+    const auto start=std::chrono::steady_clock::now();auto r=t.run();
+    double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
     rusage u{};if(getrusage(RUSAGE_SELF,&u))throw std::runtime_error("rss");
     if((!(mode&1)&&t.abA)||(!(mode&2)&&t.abB))throw std::runtime_error("mode leakage");
     std::cout<<seed<<','<<mode<<','<<model<<','<<r.place<<','<<r.hands<<','<<std::setprecision(17)<<r.bb<<','
