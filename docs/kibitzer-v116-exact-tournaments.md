@@ -44,3 +44,15 @@ Statistical replication of exact selector and tournament evidence are
 separate. No automatic APK or claim of improved win rate if CI
 interval overlaps zero. Headless/Android parity, ICM, responsiveness
 on device, and additional opponent families remain release blockers.
+
+## Verified feasibility and orchestration recovery
+Run 47058404765, job 144087897778: all 88 cases, 6600 records,
+zero EV or action differences; 9.264x same-runner speedup,
+median 78.970 ms, maximum 184.230 ms, peak RSS 4940 vs 4780 kB.
+Before scaling, correct journal reducer: historical G rows lack a
+version field and must not enter the versioned D/H/X/Y parser.
+Reuse the successfully completed immutable feasibility summary and
+cancel the obsolete tournament attempt by explicit run ID. No solver,
+tournament parameter, or statistical change; corrected workflow adds
+concurrency to avoid duplicate workloads. G lines are not required for
+river or bottom-three review; preserve D/H/X/Y and S records.

@@ -5,59 +5,46 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: v116-exact-tournaments
+  cancel-in-progress: true
 jobs:
-  preflight:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: exact-tree-${{ matrix.shard }}
-          run-id: 47046958500
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-      - name: Compile reference and cached solver
-        run: |
-          set -eu
-          for source in exact_tree exact_optimized; do
-            g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
-              "tests/kibitzer/benchmark_v116_river_${source}.cpp" src/engine/local_engine/aiengine4.cpp \
-              src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
-              src/engine/local_engine/handevaluator.cpp -o "/tmp/${source}"
-          done
-      - name: Compare exact outputs and timing on the same runner
-        run: |
-          set -eu
-          mv exact.csv stored.csv
-          /usr/bin/time -f '%e %U %S %M' -o reference.time /tmp/exact_tree snapshots.txt > reference.csv
-          /usr/bin/time -f '%e %U %S %M' -o optimized.time /tmp/exact_optimized snapshots.txt > optimized.csv
-          python3 scripts/kibitzer_v116_exact_preflight.py shard
-      - uses: actions/upload-artifact@v4
-        with:
-          name: exact-preflight-${{ matrix.shard }}
-          path: |
-            preflight.json
-            reference.csv
-            optimized.csv
   feasibility:
     runs-on: ubuntu-latest
-    needs: preflight
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Verify completed original feasibility job and supersede obsolete run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          # Original run completed all 16 preflight shards and the gate.
+          # Reuse that result; cancel only the obsolete tournament attempt.
+          gh api --paginate "repos/$GH_REPO/actions/runs/47058404765/jobs?per_page=100" --jq '.jobs[] | select(.name=="feasibility") | .conclusion' > gate.txt
+          test "$(cat gate.txt)" = success
+          status=$(gh api "repos/$GH_REPO/actions/runs/47058404765" --jq .status)
+          if [[ "$status" != completed ]]; then
+            if ! gh api --method POST "repos/$GH_REPO/actions/runs/47058404765/cancel"; then
+              test "$(gh api "repos/$GH_REPO/actions/runs/47058404765" --jq .status)" = completed
+            fi
+          fi
       - uses: actions/download-artifact@v4
         with:
-          pattern: exact-preflight-*
-          path: preflight
-      - run: |
-          set -o pipefail
-          python3 scripts/kibitzer_v116_exact_preflight.py aggregate | tee feasibility.txt
+          name: exact-feasibility-summary
+          run-id: 47058404765
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Verify recovered gate result
+        run: |
+          set -eu
+          cat feasibility.txt
+          grep -Fx 'FEASIBILITY_GATE PASS' feasibility.txt
+          test "$(wc -l < feasibility_cases.csv)" -eq 89
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
           name: exact-feasibility-summary
           path: |

@@ -15,7 +15,7 @@ with open('bottom3_journal.txt','w') as bottom,open('selection.csv','w',newline=
                 if version==115 and kind==1:
                     k=s,h,o;assert k not in snapshots;snapshots[k]=line
                 if int(rows[s,version]['place'])>=8:bottom.write(str(version)+' '+line)
-            elif line.startswith(('D,','H,','G,','X,','Y,')):
+            elif line.startswith(('D,','H,','X,','Y,')):
                 r=line.rstrip('\n').split(',');s,v=map(int,r[1:3])
                 assert v==version and (s,v) in rows
                 if r[0]=='X':
