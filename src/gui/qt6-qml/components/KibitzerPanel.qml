@@ -282,7 +282,7 @@ Rectangle {
     property string nextCardFilter: "all"
     property bool advicePending: true
     readonly property var selectedNextRow: {
-        var rows=educationAudit ? educationAudit.nextCards : []
+        var rows=(educationAudit && educationAudit.nextCards) || []
         for (var i=0;i<rows.length;++i)
             if (rows[i].card===selectedNextCard) return rows[i]
         return null
@@ -453,7 +453,7 @@ Rectangle {
         explanationTitle=page===0 ? qsTr("Equity") : page===1 ? qsTr("Hand analysis") : qsTr("Calculation")
     }
     function educationRows() {
-        var rows=educationAudit ? educationAudit.nextCards : []
+        var rows=(educationAudit && educationAudit.nextCards) || []
         return rows.filter(function(r) {
             return nextCardFilter==="all" ||
                 (nextCardFilter==="improve" && r.rankImproves) ||
@@ -609,12 +609,10 @@ Rectangle {
         function onCallAmountChanged() { kb.invalidateAdvice() }
         function onTotalPotChanged() { kb.invalidateAdvice() }
         function onKibitzerProgressChanged() { kb.refreshHistory() }
-        function onKibitzerMonteCarloRunsChanged() {
-            if (kb.visible && kb.myTurnNow) debounce.restart()
-        }
+        function onKibitzerMonteCarloRunsChanged() { kb.invalidateAdvice() }
         function onKibitzerRangesChanged() {
             kb.refreshOpponentRanges()
-            if (kb.visible && kb.myTurnNow) debounce.restart()
+            kb.invalidateAdvice()
         }
     }
 
@@ -1757,6 +1755,11 @@ Rectangle {
                                     .arg(kb.fmt(100*educationalContent.d.nextCardProbability))
                             }
                             EducationText {
+                                visible: educationalContent.ready && educationalContent.d.nominalOuts>0
+                                text: qsTr("Unbeatable next street: %1 · Potentially dirty: %2 (one random opponent)")
+                                    .arg(educationalContent.d.unbeatableOuts).arg(educationalContent.d.beatableOuts)
+                            }
+                            EducationText {
                                 visible: educationalContent.ready && educationalContent.d.boardCount<5
                                 text: educationalContent.d.boardCount===4 ? qsTr("River cards — tap for equity") : qsTr("Turn cards — tap for next-street share")
                             }
@@ -1769,6 +1772,19 @@ Rectangle {
                                     visible: educationalContent.d.nominalOuts>0
                                     text: qsTr("Draw outs")
                                     onClicked: {kb.nextCardFilter="draw";kb.selectedNextCard=-1}
+                                }
+                            }
+                            Row {
+                                visible: kb.selectedNextRow!==null
+                                width: parent.width; spacing: 8
+                                EducationCard { cardCode: kb.selectedNextRow ? kb.selectedNextRow.card : -1 }
+                                Column {
+                                    width: parent.width-43; spacing: 2
+                                    EducationText {
+                                        text: kb.selectedNextRow ? kb.categoryName(kb.selectedNextRow.category)+" · "+
+                                            (kb.selectedNextRow.rankImproves?qsTr("Rank improves"):qsTr("Rank unchanged")) : ""
+                                    }
+                                    EducationText { text: kb.selectedNextRow ? kb.exactFormula(kb.selectedNextRow) : "" }
                                 }
                             }
                             Flow {
@@ -1787,15 +1803,6 @@ Rectangle {
                             EducationText {
                                 visible: educationalContent.ready && educationalContent.d.boardCount<5 && kb.educationRows().length===0
                                 text: qsTr("No cards in this category.")
-                            }
-                            EducationText {
-                                visible: kb.selectedNextRow!==null
-                                text: kb.selectedNextRow ? qsTr("Selected card")+" · "+kb.categoryName(kb.selectedNextRow.category)+" · "+
-                                    (kb.selectedNextRow.rankImproves?qsTr("Rank improves"):qsTr("Rank unchanged")) : ""
-                            }
-                            EducationText {
-                                visible: kb.selectedNextRow!==null
-                                text: kb.selectedNextRow ? kb.exactFormula(kb.selectedNextRow) : ""
                             }
                             EducationText {
                                 visible: educationalContent.ready
