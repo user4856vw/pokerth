@@ -140,12 +140,19 @@ Rectangle {
         return {}
     }
     function openBetPopup() {
+        var a = currentAdvice()
+        if (!a) return
         refreshOpponentRanges()
         betFeedback = ""
+        betContext = a.liveContext
         betPopup.open()
     }
     function saveBetResponse() {
-        if (!GameTable) return
+        if (!GameTable || !betContext ||
+            !sameContext(betContext,GameTable.kibitzerLiveContext())) {
+            betPopup.close()
+            return
+        }
         var seat = activeBetSeat()
         if (seat < 1) {
             betFeedback = "⚠ Only one opponent can be modeled at a time."
@@ -213,8 +220,10 @@ Rectangle {
         return body
     }
     function explainCouncil() {
-        kb.explain("Model cross-check — correlated analytical evidence",
-                   kb.councilExplanation(kb.advice.council))
+        var a = currentAdvice()
+        if (!a) return
+        kb.explainLive("Model cross-check — correlated analytical evidence",
+                       kb.councilExplanation(a.council))
     }
     function historicalHeadline() {
         var h = kb.advice.historical || {}
@@ -226,7 +235,8 @@ Rectangle {
         return "PRO HANDS · " + (h.message || "unavailable") + " ⓘ"
     }
     function describeRangeScenario() {
-        var a = advice
+        var a = currentAdvice()
+        if (!a) return
         if (a.status !== "ready") {
             explain("Range sensitivity", "No live equity calculation is available.")
             return
@@ -267,7 +277,7 @@ Rectangle {
             + "The spread between the two estimates is model sensitivity, NOT "
             + "a confidence interval. Opponent reaction to betting, fold equity, "
             + "future bets, side pots, and tournament ICM remain unmodeled."
-        explain("Range sensitivity — inputs and methodology", body)
+        explainLive("Range sensitivity — inputs and methodology", body)
     }
     signal closeRequested()
     property string explanationTitle: ""
@@ -281,6 +291,8 @@ Rectangle {
     property int selectedNextCard: -1
     property string nextCardFilter: "all"
     property bool advicePending: true
+    property bool liveExplanation: false
+    property var betContext: null
     readonly property var selectedNextRow: {
         var rows=(educationAudit && educationAudit.nextCards) || []
         for (var i=0;i<rows.length;++i)
@@ -311,6 +323,7 @@ Rectangle {
         explanationBody = body
         replayResult = ""
         replayEvent = decision || null
+        liveExplanation = false
         educationSnapshot = null
         educationAudit = null
         educationPage = 0
@@ -424,23 +437,20 @@ Rectangle {
                 qsTr("Straight flush")][category] || qsTr("Unknown hand")
     }
     function explainEquity() {
-        if (!myTurnNow || !visible || !GameTable) return
-        // Never open a previous street's cached estimate during debounce.
-        if (advicePending || advice.phase !== GameTable.phaseText ||
-            (advice.boardCodes || []).length !== GameTable.boardCardCount) {
-            debounce.stop()
-            refreshAdvice()
-        }
-        var a = advice
-        if (a.status !== "ready") {
+        var a = currentAdvice()
+        if (!a) {
             kb.explain(qsTr("Equity"), qsTr("No current calculation available."))
             return
         }
-        kb.explain(qsTr("Equity"), "")
+        kb.explainLive(qsTr("Equity"), "")
         educationSnapshot = a
     }
     function openHandAnalysis() {
-        if (!educationSnapshot || !GameTable) return
+        if (!educationSnapshot || !GameTable ||
+            !sameContext(educationSnapshot.liveContext,GameTable.kibitzerLiveContext())) {
+            explanationPopup.close()
+            return
+        }
         if (!educationAudit)
             educationAudit = GameTable.kibitzerExplainDraw(educationSnapshot)
         educationPage = 1
@@ -473,7 +483,8 @@ Rectangle {
         return "("+w+" + "+Math.max(0,split).toFixed(3)+") / "+a.samples+" ≈ "+kb.fmt(100*a.equity)
     }
     function explainAggression() {
-        var a = kb.advice
+        var a = currentAdvice()
+        if (!a) return
         if (a.status !== "ready" || !a.aggression || a.aggression.status === "none")
             return
         var g = a.aggression
@@ -493,10 +504,11 @@ Rectangle {
                  + "or what happens on later streets. A premium preflop hand or a "
                  + "strong draw is only a screening criterion.\n\n"
                  + g.explanation
-        kb.explain("Aggression signal — assumptions and limitations", body)
+        kb.explainLive("Aggression signal — assumptions and limitations", body)
     }
     function explainThreshold() {
-        var a = kb.advice
+        var a = currentAdvice()
+        if (!a) return
         if (a.status !== "ready") return
         var p = Number(a.pot || 0), c = Number(a.price || 0)
         var body = "Current pot including committed bets: " + p
@@ -508,7 +520,7 @@ Rectangle {
              + "A free check costs 0, so its threshold is 0%. This simple "
              + "model assumes no further betting and no changes in opponent ranges, "
              + "side-pot eligibility or ICM. It does not prove calling is optimal."
-        kb.explain("Call threshold — formula and inputs", body)
+        kb.explainLive("Call threshold — formula and inputs", body)
     }
     function explainDecision(e) {
         var a = e.snapshot || {}
@@ -573,17 +585,44 @@ Rectangle {
         recentDecisions = GameTable ? GameTable.kibitzerRecentDecisions(20) : []
     }
 
+    function sameContext(a,b) {
+        // QVariant maps arrive with stable sorted keys; all values are
+        // public scalar fields, maps and lists, never live QObject pointers.
+        return a && b && Object.keys(a).length>0 &&
+               JSON.stringify(a)===JSON.stringify(b)
+    }
+    function currentAdvice() {
+        if (!myTurnNow || !visible || !GameTable) return null
+        if (advicePending || !sameContext(advice.liveContext,GameTable.kibitzerLiveContext())) {
+            debounce.stop()
+            refreshAdvice()
+        }
+        if (advice.status!=="ready" ||
+            !sameContext(advice.liveContext,GameTable.kibitzerLiveContext()))
+            return null
+        return advice
+    }
+    function explainLive(title,body) {
+        explain(title,body)
+        liveExplanation = true
+    }
     function invalidateAdvice() {
         advicePending = true
-        // Live explanations are snapshot-bound. Do not retain them over
-        // a turn/price/board transition. Historical review is unaffected.
-        if (educationSnapshot !== null && explanationPopup.visible)
-            explanationPopup.close()
+        // Drop the stale map itself; every live row now disappears until
+        // a fresh estimate arrives. Saved decision snapshots are separate.
+        advice = ({"status":"unavailable"})
+        if (liveExplanation && explanationPopup.visible) explanationPopup.close()
+        if (betPopup.visible) betPopup.close()
+        if (historyPopup.visible) historyPopup.close()
+        betContext = null
         if (visible && myTurnNow) debounce.restart()
     }
     function refreshAdvice() {
         if (visible && myTurnNow && GameTable) {
-            advice = GameTable.kibitzerAdvice()
+            var a = GameTable.kibitzerAdvice()
+            advice = a.status==="ready" &&
+                     sameContext(a.liveContext,GameTable.kibitzerLiveContext()) ?
+                     a : ({"status":"unavailable"})
             advicePending = false
         }
     }
@@ -602,6 +641,14 @@ Rectangle {
     }
     Connections {
         target: GameTable
+        function onGameIdChanged() { kb.invalidateAdvice() }
+        function onHandNumberChanged() { kb.invalidateAdvice() }
+        function onCanActChanged() { kb.invalidateAdvice() }
+        function onSpectatingChanged() { kb.invalidateAdvice() }
+        function onWaitingForNextHandChanged() { kb.invalidateAdvice() }
+        function onMinRaiseAmountChanged() { kb.invalidateAdvice() }
+        function onMaxRaiseAmountChanged() { kb.invalidateAdvice() }
+        function onKibitzerPreflopConfigChanged() { kb.invalidateAdvice() }
         function onPlayersChanged() { kb.invalidateAdvice() }
         function onBoardCardsChanged() { kb.invalidateAdvice() }
         function onBoardCardCountChanged() { kb.invalidateAdvice() }
@@ -724,7 +771,7 @@ Rectangle {
                     color: "#b9f0d1"
                     font.pixelSize: 11; font.bold: true
                 }
-                MouseArea { anchors.fill: parent; onClicked: historyPopup.open() }
+                MouseArea { anchors.fill: parent; onClicked: { if (kb.currentAdvice()) historyPopup.open() } }
             }
         }
         Rectangle {
@@ -756,7 +803,7 @@ Rectangle {
             font.pixelSize: 13
             font.bold: true
             elide: Text.ElideRight
-            text: kb.advice.status === "ready" ? kb.advice.headline : "No advice available"
+            text: kb.advicePending ? qsTr("Updating…") : kb.advice.status === "ready" ? kb.advice.headline : "No advice available"
         }
         Row {
             visible: !kb.reviewMode && kb.advice.status === "ready"
@@ -1611,6 +1658,7 @@ Rectangle {
     Popup {
         id: explanationPopup
         onClosed: {
+            kb.liveExplanation = false
             kb.educationSnapshot = null
             kb.educationAudit = null
             kb.educationPage = 0

@@ -243,6 +243,7 @@ public:
 	Q_INVOKABLE void endLocalGame();
 	Q_INVOKABLE bool isLocalGameRunning() const;
 	Q_INVOKABLE QVariantMap kibitzerAdvice() const;
+	Q_INVOKABLE QVariantMap kibitzerLiveContext() const;
 	// Pure on-demand explanation of a captured public-card snapshot.
 	Q_INVOKABLE QVariantMap kibitzerExplainDraw(const QVariantMap &snapshot) const;
 	// Execute one local-only, auditable autonomous Kibitzer decision.

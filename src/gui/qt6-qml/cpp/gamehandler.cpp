@@ -2194,6 +2194,47 @@ QVariantMap GameHandler::kibitzerExplainDraw(const QVariantMap &snapshot) const
     return out;
 }
 
+// Cheap, deterministic public-state identity. No random numbers or hidden
+// cards. Used only to establish whether a live explanation is still current.
+QVariantMap GameHandler::kibitzerLiveContext() const
+{
+    if (!m_game || m_spectating || !isLocalGameRunning() || !isMyTurnToAct())
+        return {};
+    auto hand = m_game->getCurrentHand();
+    if (!hand || m_players.isEmpty() || m_boardCardCount < 0 ||
+        m_boardCardCount > m_boardCards.size())
+        return {};
+    const auto active = hand->getActivePlayerList();
+    const auto bero = hand->getCurrentBeRo();
+    if (!active || !bero) return {};
+    const auto hero = m_players.at(0).toMap();
+    QVariantList cards, seats, actions;
+    for (int i=0;i<m_boardCardCount;++i) cards.append(m_boardCards.at(i));
+    for (const auto& p:*active) {
+        const int id=p->getMyID();
+        seats.append(QVariantMap{
+            {"seat",id},{"action",p->getMyAction()},{"cash",p->getMyCash()},
+            {"committed",p->getMySet()},{"button",p->getMyButton()},
+            {"range",m_kibitzerManualRanges.value(id)},
+            {"half",m_kibitzerContinueHalfPot.value(id)},
+            {"pot",m_kibitzerContinueFullPot.value(id)}});
+    }
+    for (const auto& a:hand->publicBetActions()) {
+        actions.append(QVariantMap{{"seat",a.seat},{"street",a.street},{"action",a.action},
+            {"paid",a.paid},{"pot",a.potBefore},{"high",a.highestBefore},
+            {"committed",a.committedBefore},{"cash",a.stackBefore},{"players",a.players}});
+    }
+    return {{"game",m_gameId},{"handNumber",m_handNumber},{"hand",hand->getMyID()},
+        {"phase",m_phaseText},{"street",int(hand->getCurrentRound())},
+        {"hero",QVariantList{hero.value("card0",-1),hero.value("card1",-1)}},
+        {"board",cards},{"seats",seats},{"actions",actions},{"pot",m_totalPot},
+        {"price",m_callAmount},{"minRaise",m_minRaiseAmount},{"maxRaise",m_maxRaiseAmount},
+        {"high",bero->getHighestSet()},{"increment",bero->getMinimumRaise()},
+        {"fullBetRule",bero->getFullBetRule()},{"allIn",hand->getAllInCondition()},
+        {"samples",m_kibitzerMonteCarloRuns},{"threeBet",m_kibitzerThreeBetPercent},
+        {"shortStack",m_kibitzerShortStackAdjustment}};
+}
+
 QVariantMap GameHandler::kibitzerAdvice() const
 {
     QVariantMap out;
@@ -2299,6 +2340,7 @@ QVariantMap GameHandler::kibitzerAdvice() const
     out["tie"] = estimate.tie;
     out["seed"] = static_cast<quint64>(seed);
     out["modelVersion"] = QStringLiteral("uniform-random-mt19937-v1");
+    out["liveContext"] = kibitzerLiveContext();
     out["heroCodes"] = QVariantList{hole[0], hole[1]};
     QVariantList boardCodes;
     for (int i = 0; i < boardSize; ++i) boardCodes.append(board[i]);
