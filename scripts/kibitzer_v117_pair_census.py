@@ -24,12 +24,14 @@ def verify(shard,base):
         assert r["bb"]==float(q["bb"])
     return a
 def aggregate():
-    allrows=[];hands={};totals={};snapshots={};diagnostics={}
+    allrows=[];hands={};totals={};snapshots={};diagnostics={};shadow=0
     for shard in range(16):
         base=Path(f"results/pair-census-{shard}")
         allrows+=verify(shard,base)
+        pending=None
         for line in (base/"census.log").open():
             p=line.split();tag=p[0]
+            if tag in ("T","H"):assert pending is None,(shard,tag,pending)
             if tag=="T":
                 seed,model,dec,post,pair=map(int,p[1:]);assert seed not in totals and 0<=pair<=post<=dec
                 totals[seed]=(model,dec,post,pair)
@@ -38,13 +40,22 @@ def aggregate():
                 assert k not in hands and a%13==b%13 and a!=b and bb>0
                 hands[k]=dict(seed=seed,hand=h,bb=bb,field=field,rank=a%13,before=before,after=after,net_bb=(after-before)/bb)
             elif tag=="E":
-                seed,o,h,street=map(int,p[1:5]);k=seed,o;assert k not in diagnostics and len(p)==29
+                seed,o,h,street=map(int,p[1:5]);k=seed,o;assert len(p)==29
+                # Hypothetical exact-river Table copies start frequencyOrdinal at 0.
+                # They produce E records, never actual F records. Keep only the
+                # immediately preceding E whose identity matches a real F.
+                if pending is not None:
+                    assert pending[0][1]==1,("unexpected unpaired diagnostic",pending)
+                    shadow+=1
                 keys="equity se category private ahead tie outs unbeatable model_valid balanced value bluff agg_actions agg_streets empirical_valid empirical_lo empirical_hi sidepot_uncertain eligible legacy_action v7_action proposed_action proposed_amount".split()
                 vals=list(map(float,p[5:28]));assert all(math.isfinite(x) for x in vals)
-                diagnostics[k]=dict(zip(keys,vals),reason=p[28],diag_hand=h,diag_street=street)
+                pending=(k,dict(zip(keys,vals),reason=p[28],diag_hand=h,diag_street=street))
             elif tag=="F":
                 seed,h,o,street,bb,dealer,sb,bbi,high,inc,a,b=map(int,p[1:13]);k=seed,o
                 assert k not in snapshots and street in (1,2,3) and a%13==b%13 and a!=b and bb>0
+                if pending is not None:
+                    assert pending[0]==k and pending[1]["diag_hand"]==h and pending[1]["diag_street"]==street and k not in diagnostics,(k,pending)
+                    diagnostics[k]=pending[1];pending=None
                 board=list(map(int,p[13:18]));n=street+2
                 assert board[n:]==[-1]*(5-n) and len(set(board[:n]+[a,b]))==n+2 and all(0<=c<52 for c in board[:n]+[a,b])
                 pl=[list(map(int,p[18+8*i:26+8*i])) for i in range(10)]
@@ -78,12 +89,13 @@ def aggregate():
                 cls="rank_hit" if hit else "overpair" if higher==0 else "one_overcard" if higher==1 else "multiple_overcards"
                 snapshots[k]=dict(seed=seed,hand=h,ordinal=o,street=street,bb=bb,rank=r,hero_a=a,hero_b=b,board=" ".join(map(str,board[:n])),
                     higher_ranks=higher,higher_cards=sum(v>r for v in ranks),rank_hits=hit,pair_class=cls,paired=int(paired),max_suit=maxs,connected=int(connected),
-                    opponents=len(opp),field=sum(q[0]+q[2]>0 for q in pl),dealer=dealer,sb=sb,bbi=bbi,position="HU_IP" if len(opp)==1 and dealer==0 else "HU_OOP" if len(opp)==1 else "multiway",
+                    opponents=len(opp),field=sum(q[0]+q[2]>0 for q in pl),dealer=dealer,sb=sb,bbi=bbi,position=("HU_IP" if (0-dealer-1)%10>(opp[0][0]-dealer-1)%10 else "HU_OOP") if len(opp)==1 else "multiway",
                     cash=cash,committed=committed,pot=pot,price=price,paid=paid,action=action,closure=closure,street_closes=int(close),
                     effective=eff,remaining_spr=spr,exposure=price/cash,price_bb=price/bb,paid_bb=paid/bb,
                     effective_bb=eff/bb,required_naive=price/(pot+price),aggressive_streets=len({x[1] for x in ag}),
                     aggressive_actions=len(ag),current_aggression=sum(x[1]==street for x in ag))
             else:raise ValueError(line[:200])
+        assert pending is None,(shard,pending)
     assert len(allrows)==N and len(totals)==N
     sig={r["seed"]:r for r in allrows};assert set(sig)==set(totals)
     assert set(diagnostics)<=set(snapshots)
@@ -112,7 +124,7 @@ def aggregate():
     emit("CENSUS",dict(seeds=N,hands=sum(r["hands"] for r in allrows),all_decisions=sum(x[1] for x in totals.values()),
         postflop_decisions=sum(x[2] for x in totals.values()),dealt_pair_hands=len(hands),pair_decisions=len(rows),
         pair_postflop_hands=len({(r["seed"],r["hand"]) for r in rows}),missing_diagnostics=sum(not r["diag_available"] for r in rows),
-        baseline_bb100=100*sum(r["bb"] for r in allrows)/sum(r["hands"] for r in allrows)))
+        excluded_hypothetical_diagnostics=shadow,baseline_bb100=100*sum(r["bb"] for r in allrows)/sum(r["hands"] for r in allrows)))
     groups=[]
     for dims in [("pair_class",),("higher_ranks",),("rank",),("street",),("model",),("pair_class","street"),("pair_class","closure"),("pair_class","opponents"),
                  ("pair_class","paired"),("pair_class","max_suit"),("pair_class","connected"),("pair_class","depth_band"),("pair_class","spr_band"),

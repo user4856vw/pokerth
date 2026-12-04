@@ -1,0 +1,42 @@
+name: Pocket pair census recovery (no simulation)
+on:
+  push:
+    branches: [experiment/kibitzer-v117-pocket-pair-census-recovery]
+    paths:
+      - 'scripts/kibitzer_v117_pair_census.py'
+      - '.github/workflows/kibitzer-v117-pair-census-recovery.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair-census-plan
+          path: plan
+          run-id: 47289301671
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pair-census-*
+          path: results
+          run-id: 47289301671
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_pair_census.py aggregate | tee pair-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pair-census-recovered
+          path: |
+            pair-decisions.csv
+            pair-hands.csv
+            pair-strata.csv
+            pair-report.txt
