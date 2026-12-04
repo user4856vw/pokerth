@@ -328,6 +328,19 @@ struct Table{
             <<a<<','<<b<<','<<bd[0]<<','<<bd[1]<<','<<bd[2]<<','<<bd[3]<<','<<bd[4]<<','
             <<(d.action==Action::Fold?"FOLD":d.action==Action::Call?"CALL":d.action==Action::Check?"CHECK":"RAISE")<<','<<d.amount<<','<<d.reason<<','<<costly<<','<<strong<<','
             <<premiumFold<<','<<freeFold<<','<<adverseCall<<','<<adverseProbe<<'\n';
+#ifdef KIBITZER_PAIR_CENSUS
+        // Existing calculations only; no new policy inputs, simulations or RNG.
+        if(street&&a%13==b%13){
+            std::cerr<<"E "<<seed<<' '<<frequencyOrdinal+1<<' '<<hand<<' '<<street<<' '
+                <<std::setprecision(17)<<eq.equity<<' '<<eq.standardError<<' '<<analysis.madeCategory<<' '
+                <<analysis.privateHand<<' '<<analysis.currentAhead<<' '<<analysis.currentTie<<' '
+                <<analysis.nominalDrawOuts<<' '<<analysis.unbeatableDrawOuts<<' '
+                <<inf.valid<<' '<<inf.balanced.equity<<' '<<inf.valueHeavy.equity<<' '<<inf.bluffHeavy.equity<<' '
+                <<inf.aggressiveActions<<' '<<inf.aggressiveStreets<<' '<<empirical.valid<<' '
+                <<empirical.lo<<' '<<empirical.hi<<' '<<uncertain<<' '<<eligible<<' '
+                <<int(legacy.action)<<' '<<int(v7.action)<<' '<<int(d.action)<<' '<<d.amount<<' '<<d.reason<<'\n';
+        }
+#endif
         lastLegacy=legacy;lastV7=v7;
         return d;
     }
@@ -525,6 +538,11 @@ struct Table{
 #endif
 #ifdef KIBITZER_CALIBRATION_SMOKE
             calibrationEnd(hist,p[0].cash);
+#endif
+#ifdef KIBITZER_PAIR_CENSUS
+            if(deck[0]%13==deck[1]%13)
+                std::cerr<<"H "<<seed<<' '<<hand<<' '<<bb<<' '<<field<<' '<<deck[0]<<' '<<deck[1]<<' '
+                    <<before<<' '<<p[0].cash<<'\n';
 #endif
             result.hands++;result.bb+=double(p[0].cash-before)/bb;
             if(logging)std::cerr<<"H,"<<seed<<','<<version<<','<<hand<<','<<bb<<','<<before<<','<<p[0].cash<<','<<field<<','<<alive()<<'\n';

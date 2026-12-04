@@ -1,0 +1,92 @@
+name: Frozen V11.6 exhaustive pocket pair census
+on:
+  push:
+    branches: [experiment/kibitzer-v117-pocket-pair-census]
+    paths:
+      - 'tests/kibitzer/benchmark_v117_pair_census.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
+      - 'scripts/kibitzer_v117_pair_census.py'
+      - '.github/workflows/kibitzer-v117-pair-census.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v117-8192-summary
+          path: archive
+          run-id: 47221789557
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v117_pair_census.py plan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pair-census-plan
+          path: plan
+  census:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair-census-plan
+          path: plan
+      - name: Compile read-only census instrumentation
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_pair_census.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/pair-census
+      - name: Replay 512 archived baseline seeds and compare signatures
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          while read -r seed model; do /tmp/pair-census "$seed" "$model"; done < "plan/seeds-$SHARD.txt" > tournaments.csv 2> census.log
+          python3 scripts/kibitzer_v117_pair_census.py verify "$SHARD"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pair-census-${{ matrix.shard }}
+          path: |
+            tournaments.csv
+            census.log
+  aggregate:
+    needs: census
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair-census-plan
+          path: plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pair-census-*
+          path: results
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_pair_census.py aggregate | tee pair-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pair-census-summary
+          path: |
+            pair-decisions.csv
+            pair-hands.csv
+            pair-strata.csv
+            pair-report.txt
