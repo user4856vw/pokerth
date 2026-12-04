@@ -21,6 +21,7 @@
 #include "kibitzer_evidence_open_ranges.h"
 #include "kibitzer_strategy_p0.h"
 #include "kibitzer_board_analysis.h"
+#include "kibitzer_education_analysis.h"
 #include "kibitzer_empirical_model.h"
 #include "kibitzer_response_v9.h"
 #include "kibitzer_consistency_v10.h"
@@ -2126,7 +2127,7 @@ QVariantMap GameHandler::kibitzerExplainDraw(const QVariantMap &snapshot) const
     if(snapshot.value("status").toString()!=QLatin1String("ready")) return out;
     const auto hole=snapshot.value("heroCodes").toList();
     const auto cards=snapshot.value("boardCodes").toList();
-    if(hole.size()!=2 || (cards.size()!=3 && cards.size()!=4)) return out;
+    if(hole.size()!=2 || cards.size()<3 || cards.size()>5) return out;
     const int n=static_cast<int>(cards.size());
     const auto decode=[](const QVariant &v) {
         bool ok=false;
@@ -2164,6 +2165,32 @@ QVariantMap GameHandler::kibitzerExplainDraw(const QVariantMap &snapshot) const
     out["nextCardProbability"]=double(result.nominalDrawOuts)/(52-2-n);
     out["shareWeightedOuts"]=sumShares;
     out["rows"]=rows;
+    // Keep the existing narrow draw audit, and supplement it with all
+    // next cards and exact joint opponent holdings. No policy changes.
+    const int requested=snapshot.value("opponents").toInt();
+    if(requested<1 || requested>=MAX_NUMBER_OF_PLAYERS) return QVariantMap{{"status",QStringLiteral("unavailable")}};
+    const int modeled=requested<=KibitzerEducation::maxExactOpponents?requested:1;
+    const auto audit=KibitzerEducation::analyze(a,b,board,n,modeled);
+    if(!audit.valid)return QVariantMap{{"status",QStringLiteral("unavailable")}};
+    auto outcome=[](const KibitzerEducation::Outcomes& o){
+        return QVariantMap{{"wins",qint64(o.wins)},{"tieTwo",qint64(o.tieTwo)},
+            {"tieThree",qint64(o.tieThree)},{"losses",qint64(o.losses)},
+            {"total",qint64(o.total())},{"equity",o.equity()}};
+    };
+    QVariantList threats,next;
+    for(int card:audit.certainThreats)threats.append(card);
+    for(const auto& r:audit.next){
+        auto row=outcome(r.outcomes);
+        row["card"]=r.card;row["category"]=r.category;
+        row["rankImproves"]=r.rankImproves;
+        row["drawOut"]=result.drawOut[r.card];
+        next.append(row);
+    }
+    out["method"]=QStringLiteral("exact-uniform-labelled-opponents-next-street-v2");
+    out["actualOpponents"]=requested;out["modeledOpponents"]=modeled;
+    out["current"]=outcome(audit.current);
+    out["afterNext"]=outcome(audit.afterNext);
+    out["certainThreats"]=threats;out["nextCards"]=next;
     return out;
 }
 

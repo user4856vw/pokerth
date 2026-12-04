@@ -4,6 +4,7 @@
 #include "kibitzer_board_analysis.h"
 #include <vector>
 #include <cstdint>
+#include <utility>
 
 namespace KibitzerEducation {
 using KibitzerBoard::Board;
@@ -68,7 +69,7 @@ inline Evaluation evaluate(int a,int b,const Board& board,int n,int opponents){
     return out;
 }
 
-struct NextCard {int card;Outcomes outcomes;};
+struct NextCard {int card;Outcomes outcomes;int category;bool rankImproves;};
 struct Analysis {
     bool valid=false;
     int opponents=0,category=0,unseen=0;
@@ -80,7 +81,8 @@ inline Analysis analyze(int a,int b,const Board& board,int n,int opponents){
     Analysis out;
     if(n<3||!KibitzerBoard::valid(a,b,board,n)||opponents<1||opponents>maxExactOpponents)return out;
     out.valid=true;out.opponents=opponents;out.unseen=deckSize-2-n;
-    out.category=KibitzerBoard::category(KibitzerBoard::value(a,b,board,n));
+    const auto rank=KibitzerBoard::value(a,b,board,n);
+    out.category=KibitzerBoard::category(rank);
     auto current=evaluate(a,b,board,n,opponents);
     out.current=current.outcomes;out.certainThreats=std::move(current.certainThreats);
     // Enumerate the next public card first. With uniform holdings this
@@ -92,7 +94,9 @@ inline Analysis analyze(int a,int b,const Board& board,int n,int opponents){
         for(int c=0;c<deckSize;++c)if(!(known&(1ULL<<c))){
             Board next=board;next[n]=c;
             auto e=evaluate(a,b,next,n+1,opponents);
-            out.afterNext.add(e.outcomes);out.next.push_back({c,e.outcomes});
+            const auto nextRank=KibitzerBoard::value(a,b,next,n+1);
+            out.afterNext.add(e.outcomes);
+            out.next.push_back({c,e.outcomes,KibitzerBoard::category(nextRank),nextRank>rank});
         }
     }
     return out;
