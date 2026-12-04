@@ -411,6 +411,29 @@ struct Table{
             return d;
         }
 #endif
+#ifdef KIBITZER_PAIR_P3
+        // Selective priced response: own cards and public hero history.
+        // No opponent-private cards or undisclosed board. Passive when free.
+        if(opponentModel==11&&street>0&&live()==2){
+            AiDecision d{};
+            const int pr=price(i);
+            if(!pr){d.action=PLAYER_ACTION_CHECK;return d;}
+            Board visible{{-1,-1,-1,-1,-1}};
+            for(int k=0;k<s.boardSize;++k)visible[k]=s.boardCards[k];
+            const int a=s.holeCards[0],b=s.holeCards[1],n=s.boardSize;
+            const auto prior=KibitzerOpponent::uniform(a,b,visible,n);
+            const auto range=KibitzerOpponent::posterior(prior,visible,n,0,hist,bb,KibitzerOpponent::Profile::ValueHeavy);
+            uint32_t key=uint32_t(seed)^uint32_t(i*100003+street*1009+hist.size()*17);
+            if(!key)key=1;
+            const auto eq=n==5?KibitzerOpponent::exactHU(a,b,visible,n,range,{}):
+                KibitzerOpponent::monteCarlo(a,b,visible,n,{range},512,key);
+            if(!eq.valid||!std::isfinite(eq.equity))throw std::runtime_error("P3 selective equity");
+            const int cap=p[i].total+pr;
+            int eligible=0;for(auto z:p)eligible+=std::min(z.total,cap);
+            d.action=eq.equity*(eligible+pr)>=pr?PLAYER_ACTION_CALL:PLAYER_ACTION_FOLD;
+            return d;
+        }
+#endif
 #ifdef KIBITZER_PAIR_P2
         // Explicit independent stress hypotheses, not a proposed player
         // policy. Inputs limited to actor's OWN cards, masked public board,
