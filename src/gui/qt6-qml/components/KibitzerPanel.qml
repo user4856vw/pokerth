@@ -33,6 +33,45 @@ Rectangle {
                    : "#304961"
         }
     }
+    component EducationText: Text {
+        width: parent.width
+        color: "#e7ecf6"
+        font.pixelSize: 13
+        wrapMode: Text.WordWrap
+        textFormat: Text.PlainText
+    }
+    component EducationCard: Rectangle {
+        id: tile
+        property int cardCode: -1
+        property string outline: "#91a4be"
+        property string caption: ""
+        signal tapped()
+        width: caption==="" ? 35 : 52
+        height: caption==="" ? 35 : 49
+        radius: 5
+        color: "#faf9f5"
+        border.width: 2
+        border.color: outline
+        Column {
+            anchors.centerIn: parent
+            spacing: 1
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: kb.cardName(tile.cardCode)
+                color: tile.cardCode<26 ? "#ae2626" : "#141414"
+                font.pixelSize: 15
+                font.bold: true
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: tile.caption!==""
+                text: tile.caption
+                color: "#141414"
+                font.pixelSize: 11
+            }
+        }
+        MouseArea { anchors.fill: parent; onClicked: tile.tapped() }
+    }
     component TrainerRangeField: TextField {
         id: trainerRange
         color: "#f6f9ff"
@@ -237,8 +276,17 @@ Rectangle {
     property var replayEvent: null
     // Snapshot-scoped educational detail, cleared when the popup closes.
     property var educationSnapshot: null
-    property string educationEquityBody: ""
-    property bool showingDrawDetails: false
+    property var educationAudit: null
+    property int educationPage: 0 // 0 equity, 1 hand analysis, 2 calculation
+    property int selectedNextCard: -1
+    property string nextCardFilter: "all"
+    property bool advicePending: true
+    readonly property var selectedNextRow: {
+        var rows=educationAudit ? educationAudit.nextCards : []
+        for (var i=0;i<rows.length;++i)
+            if (rows[i].card===selectedNextCard) return rows[i]
+        return null
+    }
     property var recentDecisions: []
     readonly property bool localEligible: GameTable && !GameTable.spectating
                                           && GameTable.isLocalGameRunning()
@@ -264,8 +312,10 @@ Rectangle {
         replayResult = ""
         replayEvent = decision || null
         educationSnapshot = null
-        educationEquityBody = ""
-        showingDrawDetails = false
+        educationAudit = null
+        educationPage = 0
+        selectedNextCard = -1
+        nextCardFilter = "all"
         explanationPopup.open()
     }
     function rate(label, numerator, denominator) {
@@ -368,85 +418,59 @@ Rectangle {
         for (var i = 0; i < (codes || []).length; ++i) out.push(kb.cardName(codes[i]))
         return out.join(" ") || "none"
     }
-    function explainEquity() {
-        var a = kb.advice
-        if (a.status !== "ready") {
-            kb.explain("Equity estimate", "No live equity calculation is available at this moment.")
-            return
-        }
-        var se = Number(a.equityStdError || 0)
-        var body = "Hero: " + a.hero + "; board: " + kb.cards(a.boardCodes)
-                 + "; active opponents: " + a.opponents + ".\n"
-        body += "Method: " + a.modelVersion + ". Opponents' unseen cards are "
-             + "uniformly random; future community cards are randomly dealt "
-             + "without replacement. Opponents' actual hole cards are never inspected.\n"
-        body += "Valid Monte Carlo samples: " + a.samples + "/" + a.samplesRequested
-             + "; seed: " + a.seed + ".\n"
-        body += "Each trial awards 1 for an outright win, 0 for a loss, and "
-             + "1/(number of tied winners) for a split pot. Equity is the "
-             + "average share of the pot: " + kb.fmt(100 * a.equity) + ".\n"
-        body += "Outright-win frequency: " + kb.fmt(100 * a.win)
-             + "; tie frequency: " + kb.fmt(100 * a.tie) + ".\n"
-        body += "Estimated Monte Carlo standard error: " + kb.fmt(100 * se)
-             + " percentage points; approximate 95% sampling margin ±"
-             + kb.fmt(100 * 1.96 * se) + " points. This ignores opponent-range uncertainty.\n"
-        if (a.rangeStatus !== "baseline")
-            body += "\nA separate estimate uses your manual opponent ranges. Tap its "
-                 + "value to inspect each range and the sampler. "
-                 + "The baseline remains available for comparison.\n"
-        body += "Showdown equity is not full expected value. Future betting, fold equity, "
-             + "side pots and tournament ICM are excluded. The random baseline uses a "
-             + "heuristic 12-percentage-point caution gap. When you assign ranges, "
-             + "the pot-odds comparison instead uses an approximate 95% Monte Carlo "
-             + "sampling margin, conditional on your assumptions being right. "
-             + "That margin does NOT measure model or range-selection uncertainty."
-        kb.explain("Equity — method and uncertainty", body)
-        if (a.boardCodes && (a.boardCodes.length === 3 || a.boardCodes.length === 4)) {
-            educationSnapshot = a
-            educationEquityBody = body
-        }
+    function categoryName(category) {
+        return [qsTr("High card"),qsTr("One pair"),qsTr("Two pair"),qsTr("Three of a kind"),
+                qsTr("Straight"),qsTr("Flush"),qsTr("Full house"),qsTr("Four of a kind"),
+                qsTr("Straight flush")][category] || qsTr("Unknown hand")
     }
-    function explainDrawDetails() {
+    function explainEquity() {
+        if (!myTurnNow || !visible || !GameTable) return
+        // Never open a previous street's cached estimate during debounce.
+        if (advicePending || advice.phase !== GameTable.phaseText ||
+            (advice.boardCodes || []).length !== GameTable.boardCardCount) {
+            debounce.stop()
+            refreshAdvice()
+        }
+        var a = advice
+        if (a.status !== "ready") {
+            kb.explain(qsTr("Equity"), qsTr("No current calculation available."))
+            return
+        }
+        kb.explain(qsTr("Equity"), "")
+        educationSnapshot = a
+    }
+    function openHandAnalysis() {
         if (!educationSnapshot || !GameTable) return
-        if (showingDrawDetails) {
-            explanationTitle = qsTr("Equity — method and uncertainty")
-            explanationBody = educationEquityBody
-            showingDrawDetails = false
-            return
-        }
-        var a = educationSnapshot
-        var d = GameTable.kibitzerExplainDraw(a)
-        showingDrawDetails = true
-        explanationTitle = qsTr("Draw outs — exact next-card audit")
-        if (!d || d.status !== "ready") {
-            explanationBody = qsTr("No valid flop or turn snapshot is available.")
-            return
-        }
-        var body = qsTr("Captured hand: %1; board: %2.\n").arg(kb.cards(a.heroCodes)).arg(kb.cards(a.boardCodes))
-        body += qsTr("This counts new straights and flushes involving your hand when you have not already made a straight or better. Pair, set and backdoor draws are not included.\n\n")
-        body += qsTr("Nominal outs: %1. Unbeatable on the next street: %2. Beatable (potentially dirty): %3.\n")
-                  .arg(d.nominalOuts).arg(d.unbeatableOuts).arg(d.beatableOuts)
-        body += qsTr("Uniform next-card probability = %1 / %2 = %3.\n")
-                  .arg(d.nominalOuts).arg(d.unseenCards).arg(kb.fmt(100*d.nextCardProbability))
-        body += qsTr("This is a draw-completion probability, not your chance of winning the pot.\n\n")
-        if (d.rows.length > 0) {
-            body += qsTr("For each out, enumerate all legal two-card holdings of ONE uniformly random opponent after that card appears. The table shows outright wins, ties and losses at that next street.\n\n")
-            for (var i=0; i<d.rows.length; ++i) {
-                var r=d.rows[i]
-                body += kb.cardName(r.card) + " — "
-                     + (r.beatable ? qsTr("potentially dirty") : qsTr("unbeatable now")) + "\n"
-                body += qsTr("  %1 wins + ½ × %2 ties, %3 losses; %4 holdings.\n")
-                          .arg(r.wins).arg(r.ties).arg(r.losses).arg(r.holdings)
-                body += qsTr("  Share = (%1 + ½ × %2) / %3 = %4.\n")
-                          .arg(r.wins).arg(r.ties).arg(r.holdings).arg(kb.fmt(100*r.nextStreetShare))
-            }
-            body += qsTr("\nShare-weighted outs = sum of the above conditional shares = %1. This is an illustrative one-street, one-opponent discount, NOT a river-equity estimate or a strategic rule.\n")
-                      .arg(Number(d.shareWeightedOuts).toFixed(2))
-        } else {
-            body += qsTr("No qualifying one-card straight or flush completion in this snapshot. This does not imply zero equity.\n")
-        }
-        body += qsTr("\nImportant: on the flop, a later river card can still change the winner. Unbeatable now can include ties. On the turn, the next card is the river. Manual opponent ranges, multiple opponents, future betting, side pots and tournament prize value are not modeled in this separate exact diagnostic. Only your captured cards and public board are read.")
-        explanationBody = body
+        if (!educationAudit)
+            educationAudit = GameTable.kibitzerExplainDraw(educationSnapshot)
+        educationPage = 1
+        explanationTitle = qsTr("Hand analysis")
+        selectedNextCard = -1
+        nextCardFilter = "all"
+    }
+    function selectEducationPage(page) {
+        educationPage=page
+        explanationTitle=page===0 ? qsTr("Equity") : page===1 ? qsTr("Hand analysis") : qsTr("Calculation")
+    }
+    function educationRows() {
+        var rows=educationAudit ? educationAudit.nextCards : []
+        return rows.filter(function(r) {
+            return nextCardFilter==="all" ||
+                (nextCardFilter==="improve" && r.rankImproves) ||
+                (nextCardFilter==="draw" && r.drawOut)
+        })
+    }
+    function exactFormula(o) {
+        if (!o || !o.total) return "—"
+        var numerator=String(o.wins)
+        if (o.tieTwo) numerator+=" + "+o.tieTwo+"/2"
+        if (o.tieThree) numerator+=" + "+o.tieThree+"/3"
+        return "("+numerator+") / "+o.total+" = "+kb.fmt(100*o.equity)
+    }
+    function sampleFormula(a) {
+        var w=Math.round(a.win*a.samples)
+        var split=a.equity*a.samples-w
+        return "("+w+" + "+Math.max(0,split).toFixed(3)+") / "+a.samples+" ≈ "+kb.fmt(100*a.equity)
     }
     function explainAggression() {
         var a = kb.advice
@@ -549,17 +573,28 @@ Rectangle {
         recentDecisions = GameTable ? GameTable.kibitzerRecentDecisions(20) : []
     }
 
-    function refreshAdvice() {
-        if (visible && myTurnNow && GameTable)
-            advice = GameTable.kibitzerAdvice()
+    function invalidateAdvice() {
+        advicePending = true
+        // Live explanations are snapshot-bound. Do not retain them over
+        // a turn/price/board transition. Historical review is unaffected.
+        if (educationSnapshot !== null && explanationPopup.visible)
+            explanationPopup.close()
+        if (visible && myTurnNow) debounce.restart()
     }
+    function refreshAdvice() {
+        if (visible && myTurnNow && GameTable) {
+            advice = GameTable.kibitzerAdvice()
+            advicePending = false
+        }
+    }
+    // Existing GUI event coalescing interval, not a strategic parameter.
     Timer { id: debounce; interval: 180; onTriggered: kb.refreshAdvice() }
     onMyTurnNowChanged: {
         forceReview = false
-        if (myTurnNow) debounce.restart()
+        invalidateAdvice()
     }
     onVisibleChanged: {
-        if (visible && myTurnNow) debounce.restart()
+        invalidateAdvice()
         if (visible) {
             kb.refreshHistory()
             kb.refreshOpponentRanges()
@@ -567,10 +602,12 @@ Rectangle {
     }
     Connections {
         target: GameTable
-        function onPlayersChanged() { if (kb.myTurnNow) debounce.restart() }
-        function onBoardCardsChanged() { if (kb.myTurnNow) debounce.restart() }
-        function onCallAmountChanged() { if (kb.myTurnNow) debounce.restart() }
-        function onTotalPotChanged() { if (kb.myTurnNow) debounce.restart() }
+        function onPlayersChanged() { kb.invalidateAdvice() }
+        function onBoardCardsChanged() { kb.invalidateAdvice() }
+        function onBoardCardCountChanged() { kb.invalidateAdvice() }
+        function onPhaseTextChanged() { kb.invalidateAdvice() }
+        function onCallAmountChanged() { kb.invalidateAdvice() }
+        function onTotalPotChanged() { kb.invalidateAdvice() }
         function onKibitzerProgressChanged() { kb.refreshHistory() }
         function onKibitzerMonteCarloRunsChanged() {
             if (kb.visible && kb.myTurnNow) debounce.restart()
@@ -730,7 +767,7 @@ Rectangle {
             Text {
                 width: (parent.width - 8) / 2
                 color: "#d9e5f6"; font.pixelSize: 11; elide: Text.ElideRight
-                text: "Random: " + kb.fmt(100*kb.advice.equity) + " ⓘ"
+                text: kb.advicePending ? qsTr("Updating equity…") : "Random: " + kb.fmt(100*kb.advice.equity) + " ⓘ"
                 MouseArea { anchors.fill: parent; onClicked: kb.explainEquity() }
             }
             Text {
@@ -1577,8 +1614,10 @@ Rectangle {
         id: explanationPopup
         onClosed: {
             kb.educationSnapshot = null
-            kb.educationEquityBody = ""
-            kb.showingDrawDetails = false
+            kb.educationAudit = null
+            kb.educationPage = 0
+            kb.selectedNextCard = -1
+            kb.nextCardFilter = "all"
         }
         parent: Overlay.overlay
         modal: true
@@ -1610,19 +1649,204 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: availableWidth
-                Text {
-                    width: parent.width
-                    color: "#e7ecf6"
-                    font.pixelSize: 13
-                    wrapMode: Text.WordWrap
-                    text: kb.explanationBody
+                id: educationScroll
+                Column {
+                    width: educationScroll.availableWidth
+                    spacing: 10
+                    Text {
+                        visible: kb.educationSnapshot === null
+                        width: parent.width
+                        color: "#e7ecf6"
+                        font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                        text: kb.explanationBody
+                    }
+                    Column {
+                        id: educationalContent
+                        visible: kb.educationSnapshot !== null
+                        width: parent.width
+                        spacing: 10
+                        readonly property var a: kb.educationSnapshot || ({})
+                        readonly property var d: kb.educationAudit || ({})
+                        readonly property bool ready: d.status === "ready"
+                        Flow {
+                            width: parent.width
+                            spacing: 5
+                            Repeater {
+                                model: educationalContent.a.heroCodes || []
+                                delegate: EducationCard { cardCode: modelData }
+                            }
+                            Rectangle { width: 1; height: 35; color: "#91a4be" }
+                            Repeater {
+                                model: educationalContent.a.boardCodes || []
+                                delegate: EducationCard { cardCode: modelData }
+                            }
+                        }
+                        EducationText { text: (educationalContent.a.phase || "")+" · "+qsTr("%1 opponents").arg(educationalContent.a.opponents || 0) }
+                        Column {
+                            visible: kb.educationPage===0
+                            width: parent.width; spacing: 8
+                            Text {
+                                color: "#f0d891"; font.bold: true; font.pixelSize: 30
+                                text: kb.fmt(100*Number(educationalContent.a.equity || 0))
+                            }
+                            EducationText { text: qsTr("Expected share of the pot at showdown") }
+                            EducationText {
+                                text: qsTr("Win %1   ·   Tie %2   ·   Lose %3")
+                                    .arg(kb.fmt(100*(educationalContent.a.win || 0)))
+                                    .arg(kb.fmt(100*(educationalContent.a.tie || 0)))
+                                    .arg(kb.fmt(100*Math.max(0,1-(educationalContent.a.win || 0)-(educationalContent.a.tie || 0))))
+                            }
+                            EducationText { text: qsTr("Assumption: uniformly random opponent cards.") }
+                            EducationText {
+                                visible: educationalContent.a.rangeStatus!=="baseline"
+                                text: qsTr("Assigned ranges have a separate equity estimate.")
+                            }
+                            EducationText {
+                                text: qsTr("Call threshold: %1").arg(kb.fmt(100*(educationalContent.a.required || 0)))
+                            }
+                            EducationText { text: qsTr("Equity is not betting EV.") }
+                        }
+                        Column {
+                            visible: kb.educationPage===1
+                            width: parent.width; spacing: 8
+                            EducationText { visible: !educationalContent.ready; text: qsTr("Hand analysis unavailable.") }
+                            Text {
+                                visible: educationalContent.ready
+                                color: "#f0d891"; font.bold: true; font.pixelSize: 21
+                                text: kb.categoryName(educationalContent.d.madeCategory)
+                            }
+                            EducationText {
+                                visible: educationalContent.ready
+                                text: qsTr("Exact · %1 random opponent(s)").arg(educationalContent.d.modeledOpponents || 0)
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.actualOpponents!==educationalContent.d.modeledOpponents
+                                text: qsTr("Single-opponent diagnostic only; not your multiway equity.")
+                            }
+                            EducationText {
+                                visible: educationalContent.ready
+                                text: {
+                                    var o=educationalContent.d.current
+                                    return o ? qsTr("Currently beaten: %1").arg(kb.fmt(100*o.losses/o.total)) : ""
+                                }
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.boardCount>=4
+                                text: {
+                                    var d=educationalContent.d
+                                    var o=d.boardCount===5?d.current:d.afterNext
+                                    return o ? qsTr("Exact showdown equity: %1").arg(kb.fmt(100*o.equity)) : ""
+                                }
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.certainThreats && educationalContent.d.certainThreats.length>0
+                                text: qsTr("These cards in an opponent's hand always beat you now:")
+                            }
+                            Flow {
+                                width: parent.width; spacing: 5
+                                Repeater {
+                                    model: educationalContent.d.certainThreats || []
+                                    delegate: EducationCard { cardCode: modelData; outline: "#e78e8e" }
+                                }
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.nominalOuts>0
+                                text: qsTr("Straight/flush outs: %1  ·  Completion: %2")
+                                    .arg(educationalContent.d.nominalOuts)
+                                    .arg(kb.fmt(100*educationalContent.d.nextCardProbability))
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.boardCount<5
+                                text: educationalContent.d.boardCount===4 ? qsTr("River cards — tap for equity") : qsTr("Turn cards — tap for next-street share")
+                            }
+                            Flow {
+                                visible: educationalContent.ready && educationalContent.d.boardCount<5
+                                width: parent.width; spacing: 4
+                                TrainerButton { text: qsTr("All"); onClicked: {kb.nextCardFilter="all";kb.selectedNextCard=-1} }
+                                TrainerButton { text: qsTr("Improves rank"); onClicked: {kb.nextCardFilter="improve";kb.selectedNextCard=-1} }
+                                TrainerButton {
+                                    visible: educationalContent.d.nominalOuts>0
+                                    text: qsTr("Draw outs")
+                                    onClicked: {kb.nextCardFilter="draw";kb.selectedNextCard=-1}
+                                }
+                            }
+                            Flow {
+                                width: parent.width; spacing: 5
+                                Repeater {
+                                    model: kb.educationPage===1 ? kb.educationRows() : []
+                                    delegate: EducationCard {
+                                        cardCode: modelData.card
+                                        outline: kb.selectedNextCard===cardCode ? "#f0d891" :
+                                            modelData.rankImproves ? "#7ac7ad" : "#91a4be"
+                                        caption: kb.fmt(100*modelData.equity)
+                                        onTapped: kb.selectedNextCard=cardCode
+                                    }
+                                }
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.boardCount<5 && kb.educationRows().length===0
+                                text: qsTr("No cards in this category.")
+                            }
+                            EducationText {
+                                visible: kb.selectedNextRow!==null
+                                text: kb.selectedNextRow ? qsTr("Selected card")+" · "+kb.categoryName(kb.selectedNextRow.category)+" · "+
+                                    (kb.selectedNextRow.rankImproves?qsTr("Rank improves"):qsTr("Rank unchanged")) : ""
+                            }
+                            EducationText {
+                                visible: kb.selectedNextRow!==null
+                                text: kb.selectedNextRow ? kb.exactFormula(kb.selectedNextRow) : ""
+                            }
+                            EducationText {
+                                visible: educationalContent.ready
+                                text: qsTr("Green outline: rank improves. Equity may still fall. Other threatening holdings may exist.")
+                            }
+                        }
+                        Column {
+                            visible: kb.educationPage===2
+                            width: parent.width; spacing: 9
+                            EducationText { text: qsTr("Monte Carlo · %1 valid trials").arg(educationalContent.a.samples || 0) }
+                            EducationText { text: qsTr("Equity = (wins + split-pot shares) / trials") }
+                            EducationText { text: educationalContent.a.samples ? kb.sampleFormula(educationalContent.a) : "—" }
+                            EducationText {
+                                text: qsTr("Sampling margin (approx. 95%): ±%1 percentage points")
+                                    .arg((100*1.96*(educationalContent.a.equityStdError || 0)).toFixed(1))
+                            }
+                            EducationText { text: qsTr("Range uncertainty and future betting are excluded.") }
+                            EducationText {
+                                text: qsTr("Method: %1").arg(educationalContent.a.modelVersion || "")
+                            }
+                            EducationText { text: qsTr("Seed: %1").arg(educationalContent.a.seed || 0) }
+                            EducationText {
+                                visible: educationalContent.ready
+                                text: qsTr("Exact current rank share: %1").arg(kb.exactFormula(educationalContent.d.current))
+                            }
+                            EducationText {
+                                visible: educationalContent.ready && educationalContent.d.boardCount<5
+                                text: qsTr("Exact next-street share: %1").arg(kb.exactFormula(educationalContent.d.afterNext))
+                            }
+                        }
+                    }
                 }
             }
             TrainerButton {
                 Layout.fillWidth: true
-                visible: kb.educationSnapshot !== null
-                text: kb.showingDrawDetails ? qsTr("BACK TO EQUITY") : qsTr("SHOW DRAW OUTS & CALCULATIONS")
-                onClicked: kb.explainDrawDetails()
+                visible: kb.educationSnapshot !== null && kb.educationPage===0 &&
+                    (kb.educationSnapshot.boardCodes || []).length>=3
+                text: qsTr("HAND ANALYSIS")
+                onClicked: kb.openHandAnalysis()
+            }
+            TrainerButton {
+                Layout.fillWidth: true
+                visible: kb.educationSnapshot !== null && kb.educationPage!==2
+                text: qsTr("CALCULATION")
+                onClicked: kb.selectEducationPage(2)
+            }
+            TrainerButton {
+                Layout.fillWidth: true
+                visible: kb.educationSnapshot !== null && kb.educationPage!==0
+                text: qsTr("BACK TO EQUITY")
+                onClicked: kb.selectEducationPage(0)
             }
             TrainerButton {
                 Layout.fillWidth: true
