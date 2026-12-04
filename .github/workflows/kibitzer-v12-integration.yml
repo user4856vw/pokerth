@@ -1,0 +1,40 @@
+name: Kibitzer V12 integration parity
+on:
+  push:
+    branches: [release/kibitzer-v12-integration]
+    paths:
+      - 'src/gui/qt6-qml/cpp/**'
+      - 'tests/kibitzer/test_v12_public_river.cpp'
+      - '.github/workflows/kibitzer-v12-integration.yml'
+permissions:
+  contents: read
+jobs:
+  public-river:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frozen A1 and B4a parity
+        run: |
+          set -eu
+          cmp tests/kibitzer/kibitzer_factorial_ab.h src/gui/qt6-qml/cpp/kibitzer_v117_a1_frozen.h
+          cmp tests/kibitzer/kibitzer_b4a_hu_shove.h src/gui/qt6-qml/cpp/kibitzer_v117_b4a_frozen.h
+          cmp tests/kibitzer/b4a_caps_generated.h src/gui/qt6-qml/cpp/kibitzer_v117_b4a_caps_frozen.h
+      - name: Deck-free exact river versus archived simulator oracle
+        run: |
+          set -eu
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_v12_public_river.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/v12-river-parity
+          /tmp/v12-river-parity
+      - name: Prior public adapter, education and freshness regression
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src -I src/gui/qt6-qml/cpp -I src/engine/local_engine tests/kibitzer/test_v117_public_adapter.cpp -o /tmp/v117-public
+          /tmp/v117-public
+          for t in education_draws education_vulnerability strategy_p0; do
+            g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src/gui/qt6-qml/cpp -I src/engine/local_engine "tests/kibitzer/test_${t}.cpp" src/engine/local_engine/handevaluator.cpp -o "/tmp/${t}"
+            "/tmp/${t}"
+          done
+          node tests/kibitzer/test_live_advice_freshness.js
