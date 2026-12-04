@@ -9,6 +9,10 @@ on:
       - 'src/gui/qt6-qml/components/KibitzerPanel.qml'
       - 'tests/kibitzer/test_education_draws.cpp'
       - 'tests/kibitzer/test_v117_staged_preflop.cpp'
+      - 'tests/kibitzer/test_v117_public_adapter.cpp'
+      - 'src/gui/qt6-qml/cpp/kibitzer_river_exact_cache.h'
+      - 'tests/kibitzer/test_river_exact_public_cache.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
       - '.github/workflows/kibitzer-v117-release-qa.yml'
 permissions:
   contents: read
@@ -33,3 +37,11 @@ jobs:
             g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src/gui/qt6-qml/cpp -I src/engine/local_engine "tests/kibitzer/test_${t}.cpp" src/engine/local_engine/handevaluator.cpp -o "/tmp/${t}"
             "/tmp/${t}"
           done
+      - name: Public preflop adapter and shared river cache oracles
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src -I src/gui/qt6-qml/cpp -I src/engine/local_engine tests/kibitzer/test_v117_public_adapter.cpp -o /tmp/v117-public
+          /tmp/v117-public
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src -I src/gui/qt6-qml/cpp -I src/engine/local_engine tests/kibitzer/test_river_exact_public_cache.cpp src/engine/local_engine/handevaluator.cpp src/engine/local_engine/holecardsrange.cpp -o /tmp/river-cache
+          /tmp/river-cache
+          g++ -std=c++20 -Wall -Wextra -I src -I src/gui/qt6-qml/cpp -I src/engine/local_engine -I tests/kibitzer -fsyntax-only tests/kibitzer/benchmark_v116_river_exact_optimized.cpp
