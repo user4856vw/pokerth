@@ -96,6 +96,31 @@ struct Table{
 #endif
 #ifdef KIBITZER_V117
     int scriptedBB=0; // 0 native; 1 fold, 2 call, fixture-only.
+#ifdef KIBITZER_V117_FORENSIC
+    bool forensic=false;
+    void recordRoot(const Decision& z)const{
+        if(!forensic)return;
+        // Public projection only, same snapshot schema as frequency census.
+        std::cerr<<"ROOT "<<(std::string_view(z.reason)=="AB-A-geometry-minraise"?'A':'B')<<' '<<z.amount<<' '<<abMode<<' '<<opponentModel
+            <<" F "<<seed<<' '<<hand<<' '<<result.decisions+1<<' '<<street<<' '<<bb<<' '<<dealer<<' '<<sb<<' '<<bbi<<' '<<high<<' '<<inc<<' '<<deck[0]<<' '<<deck[1];
+        for(int k=0;k<5;++k)std::cerr<<" -1";
+        for(auto q:p)std::cerr<<' '<<q.cash<<' '<<q.set<<' '<<q.total<<' '<<q.action<<' '<<q.actedAt<<' '<<q.live<<' '<<q.raised<<' '<<q.paidRiver;
+        std::cerr<<' '<<hist.size();
+        for(auto o:hist)std::cerr<<' '<<o.seat<<' '<<o.street<<' '<<o.action<<' '<<o.paid<<' '<<o.potBefore<<' '<<o.highestBefore<<' '<<o.committedBefore<<' '<<o.stackBefore<<' '<<o.players;
+        std::cerr<<" fold 0\n";
+    }
+    void recordHand(int before,int field)const{
+        if(!forensic)return;
+        // Post-hand forensic evidence only. Never enters sampler or policy.
+        std::cerr<<"HAND "<<seed<<' '<<abMode<<' '<<opponentModel<<' '<<hand<<' '<<bb<<' '<<dealer<<' '<<sb<<' '<<bbi<<' '<<field<<' '<<before<<' '<<p[0].cash;
+        for(int k=0;k<20;++k)std::cerr<<' '<<deck[k];
+        for(auto c:board)std::cerr<<' '<<c;
+        for(auto q:p)std::cerr<<' '<<q.cash<<' '<<q.live;
+        std::cerr<<' '<<hist.size();
+        for(auto o:hist)std::cerr<<' '<<o.seat<<' '<<o.street<<' '<<o.action<<' '<<o.paid<<' '<<o.potBefore<<' '<<o.highestBefore<<' '<<o.committedBefore<<' '<<o.stackBefore<<' '<<o.players;
+        std::cerr<<'\n';
+    }
+#endif
     B4A::Public b4Public(const Decision& old)const{
         return {deck[0],deck[1],bb,pot(),p[0].set,p[bbi].set,p[0].cash,p[bbi].cash,
             price(0),minRaise(0),canRaise(0)?p[0].cash:0,live(),alive(),street,int(hist.size()),
@@ -269,6 +294,9 @@ struct Table{
                 else if(std::string_view(z.reason)=="V117-B4a-HU-effective-shove")++abB;
 #endif
                 else throw std::runtime_error("AB unknown intervention");
+#ifdef KIBITZER_V117_FORENSIC
+                recordRoot(z);
+#endif
                 d=z;
             }
         }
@@ -525,6 +553,9 @@ struct Table{
 #endif
 #ifdef KIBITZER_CALIBRATION_SMOKE
             calibrationEnd(hist,p[0].cash);
+#endif
+#ifdef KIBITZER_V117_FORENSIC
+            recordHand(before,field);
 #endif
             result.hands++;result.bb+=double(p[0].cash-before)/bb;
             if(logging)std::cerr<<"H,"<<seed<<','<<version<<','<<hand<<','<<bb<<','<<before<<','<<p[0].cash<<','<<field<<','<<alive()<<'\n';

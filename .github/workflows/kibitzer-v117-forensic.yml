@@ -1,0 +1,120 @@
+name: V11.7 targeted intervention forensics
+on:
+  push:
+    branches: [experiment/kibitzer-v117-forensics]
+    paths:
+      - 'tests/kibitzer/benchmark_v117_forensic.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
+      - 'scripts/kibitzer_v117_forensic.py'
+      - '.github/workflows/kibitzer-v117-forensic.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: v117-8192-summary
+          path: archive
+          run-id: 47221789557
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - name: Select frozen forensic cohort and compile
+        run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_forensic.py plan
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_forensic.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/forensic
+      - name: Reproduce archive, record hand journals
+        run: |
+          set -euo pipefail
+          while read -r seed mode model; do /tmp/forensic trace "$seed" "$mode" "$model"; done < trace-plan.txt > trace.csv 2> trace.log
+          python3 scripts/kibitzer_v117_forensic.py capture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forensic-public-input
+          path: eval-plan.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forensic-observed
+          path: |
+            trace-plan.txt
+            trace-expected.json
+            trace.csv
+            trace.log
+            roots.json
+            selection.json
+  eval:
+    needs: trace
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensic-public-input
+      - name: Compile isolated seeded counterfactual reference
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_forensic.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_forensic.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_forensic.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/forensic
+      - name: Compare legal alternatives from public inputs only
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          /usr/bin/time -v /tmp/forensic eval eval-plan.txt "$SHARD" > "eval-$SHARD.csv" 2> "resource-$SHARD.txt"
+          cat "resource-$SHARD.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forensic-eval-${{ matrix.shard }}
+          path: |
+            eval-*.csv
+            resource-*.txt
+  aggregate:
+    needs: eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forensic-observed
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: forensic-eval-*
+          merge-multiple: true
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_forensic.py report | tee forensic-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: forensic-summary
+          path: |
+            forensic-results.json
+            forensic-report.txt
+            selection.json
