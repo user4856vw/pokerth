@@ -96,7 +96,9 @@ def report():
                         opponent_call_rate=st.mean(x[6]==3 for x in a),opponent_raise_rate=st.mean(x[6]==4 for x in a))
                     z.append(q);cohorts.append(q)
             complete=all(q["n"]==DRAWS for q in z)
-            q=dict(**r,arm=arm,paid=paid,paid_bb=paid/int(r["bb"]),complete=int(complete))
+            # Metadata already contains the historical paid/paid_bb fields.
+            # Preserve the original input; override these only in the candidate row.
+            q=dict(r,arm=arm,paid=paid,paid_bb=paid/int(r["bb"]),complete=int(complete))
             if complete:q.update(min_gain=min(c["mean"] for c in z),max_gain=max(c["mean"] for c in z),min_lo3=min(c["lo3"] for c in z),
                 all_positive=int(all(c["mean"]>0 for c in z)),all_lo3_positive=int(all(c["lo3"]>0 for c in z)),
                 all_negative=int(all(c["mean"]<0 for c in z)),any_hi3_negative=int(any(c["hi3"]<0 for c in z)),worst=min(c["worst"] for c in z))
