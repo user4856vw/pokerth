@@ -30,9 +30,45 @@
  *****************************************************************************/
 
 #include "handinterface.h"
+#include <limits>
 
 HandInterface::~HandInterface()
 {
 }
 
 
+
+// Snapshot only public fields. A malformed capture is rejected by the
+// transaction journal, never replaced with an inferred amount.
+PublicBetAction HandInterface::capturePublicBetAction(const PlayerInterface& player) const
+{
+    PublicBetAction a;
+    a.seat=player.getMyID();
+    a.street=static_cast<int>(getCurrentRound());
+    a.committedBefore=player.getMySet();
+    a.stackBefore=player.getMyCash();
+    a.potBefore=-1;
+    const auto board=getBoard();
+    const auto bero=getCurrentBeRo();
+    const auto seats=getSeatsList();
+    if(!board||!bero||!seats)return a;
+    a.highestBefore=bero->getHighestSet();
+    long long pot=board->getPot();
+    for(const auto& p:*seats){
+        pot+=p->getMySet();
+        if(p->getMyActiveStatus()&&p->getMyAction()!=PLAYER_ACTION_FOLD)++a.players;
+    }
+    if(pot>=0&&pot<=std::numeric_limits<int>::max())a.potBefore=static_cast<int>(pot);
+    return a;
+}
+
+void HandInterface::recordExecutedPublicBetAction(
+    const PublicBetAction& before,const PlayerInterface& player)
+{
+    if(before.seat!=player.getMyID()||before.street!=static_cast<int>(getCurrentRound())){
+        publicDecisionJournal_.invalidate();
+        return;
+    }
+    publicDecisionJournal_.append(before,static_cast<int>(player.getMyAction()),
+        player.getMySet(),player.getMyCash());
+}

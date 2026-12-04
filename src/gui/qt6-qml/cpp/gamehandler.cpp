@@ -4188,8 +4188,12 @@ void GameHandler::fold()
 	// pokerth-debug.log (different thread id), the GUI- and network-thread are
 	// touching the same Hand concurrently -> the suspected auto-fold freeze.
 	qDebug() << "[RACEDBG] gui: fold() mutating Hand BEGIN";
+	// Capture the actual local transaction, not the requested GUI action.
+	const bool recordPublic=isLocalGameRunning() && !m_spectating;
+	const auto executedBefore=recordPublic?hand->capturePublicBetAction(*humanPlayer):PublicBetAction{};
 	recordKibitzerAction(QStringLiteral("FOLD"), 0);
 	humanPlayer->setMyAction(PLAYER_ACTION_FOLD, true);
+	if(recordPublic)hand->recordExecutedPublicBetAction(executedBefore,*humanPlayer);
 	humanPlayer->setMyTurn(false);
 	hand->setPreviousPlayerID(0);
 	qDebug() << "[RACEDBG] gui: fold() mutating Hand END";
@@ -4244,6 +4248,9 @@ bool GameHandler::call(int expectedAmount)
 			 << "round=" << (int)hand->getCurrentRound()
 			 << "myAction=" << humanPlayer->getMyAction();
 
+	// Capture the actual local transaction, not the requested GUI action.
+	const bool recordPublic=isLocalGameRunning() && !m_spectating;
+	const auto executedBefore=recordPublic?hand->capturePublicBetAction(*humanPlayer):PublicBetAction{};
 	recordKibitzerAction(QStringLiteral("CHECK/CALL"), requiredAmount);
 	if (highestSet == 0 || humanSet >= highestSet) {
 		// A check – either no bet has been made (highestSet == 0) OR our
@@ -4267,6 +4274,7 @@ bool GameHandler::call(int expectedAmount)
 				 << "newMySet=" << humanPlayer->getMySet();
 	}
 
+	if(recordPublic)hand->recordExecutedPublicBetAction(executedBefore,*humanPlayer);
 	humanPlayer->setMyTurn(false);
 	hand->getBoard()->collectSets();
 	hand->setPreviousPlayerID(0);
@@ -4310,6 +4318,9 @@ void GameHandler::raise(int amount)
 			 << "myButton=" << humanPlayer->getMyButton()
 			 << "round=" << (int)hand->getCurrentRound();
 
+	// Capture the actual local transaction, not the requested GUI action.
+	const bool recordPublic=isLocalGameRunning() && !m_spectating;
+	const auto executedBefore=recordPublic?hand->capturePublicBetAction(*humanPlayer):PublicBetAction{};
 	recordKibitzerAction(QStringLiteral("BET/RAISE"), amount);
 	int tempCash = humanPlayer->getMyCash();
 
@@ -4335,6 +4346,7 @@ void GameHandler::raise(int amount)
 		hand->setLastActionPlayerID(humanPlayer->getMyUniqueID());
 	}
 
+	if(recordPublic)hand->recordExecutedPublicBetAction(executedBefore,*humanPlayer);
 	humanPlayer->setMyTurn(false);
 	hand->getBoard()->collectSets();
 	hand->setPreviousPlayerID(0);
@@ -4355,6 +4367,9 @@ void GameHandler::allIn()
 	auto bero = hand->getCurrentBeRo();
 	if (!bero) return;
 
+	// Capture the actual local transaction, not the requested GUI action.
+	const bool recordPublic=isLocalGameRunning() && !m_spectating;
+	const auto executedBefore=recordPublic?hand->capturePublicBetAction(*humanPlayer):PublicBetAction{};
 	recordKibitzerAction(QStringLiteral("ALL-IN"), humanPlayer->getMyCash());
 	humanPlayer->setMySet(humanPlayer->getMyCash());
 	humanPlayer->setMyCash(0);
@@ -4369,6 +4384,7 @@ void GameHandler::allIn()
 		hand->setLastActionPlayerID(humanPlayer->getMyUniqueID());
 	}
 
+	if(recordPublic)hand->recordExecutedPublicBetAction(executedBefore,*humanPlayer);
 	humanPlayer->setMyTurn(false);
 	hand->getBoard()->collectSets();
 	hand->setPreviousPlayerID(0);

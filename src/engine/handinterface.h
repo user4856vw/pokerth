@@ -39,12 +39,7 @@
 #include "log.h"
 #include <vector>
 
-// Per-hand, public local betting evidence. No hole cards, board runout,
-// hidden bot state or private information is stored here.
-struct PublicBetAction {
-    int seat=0, street=0, action=0, paid=0, potBefore=0;
-    int highestBefore=0, committedBefore=0, stackBefore=0, players=0;
-};
+#include "public_bet_journal.h"
 class HandInterface
 {
 public:
@@ -106,8 +101,15 @@ public:
 	void recordPublicBetAction(const PublicBetAction &a) { publicBetActions_.push_back(a); }
 	const std::vector<PublicBetAction>& publicBetActions() const { return publicBetActions_; }
 
+    // Separate from the frozen legacy opponent evidence. Do not silently
+    // change policy inputs while validating the complete executed journal.
+    PublicBetAction capturePublicBetAction(const PlayerInterface& player) const;
+    void recordExecutedPublicBetAction(const PublicBetAction& before,const PlayerInterface& player);
+    const PublicDecisionJournal& publicDecisionJournal() const { return publicDecisionJournal_; }
+
 private:
 	std::vector<PublicBetAction> publicBetActions_;
+    PublicDecisionJournal publicDecisionJournal_;
 
 protected:
 	virtual PlayerListIterator getSeatIt(unsigned) const =0;

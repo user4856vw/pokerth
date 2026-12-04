@@ -1021,6 +1021,7 @@ void LocalPlayer::setHand(HandInterface* br)
 
 void LocalPlayer::action()
 {
+    const auto executedBefore=currentHand->capturePublicBetAction(*this);
     const int evidenceRound=static_cast<int>(currentHand->getCurrentRound());
     const int evidenceBefore=mySet, evidenceCash=myCash;
     const int evidenceHighest=currentHand->getCurrentBeRo()->getHighestSet();
@@ -1074,6 +1075,7 @@ void LocalPlayer::action()
 
     // Capture at the authoritative action boundary, before advancing the
     // round. Do not inspect the acting player's concealed cards.
+    currentHand->recordExecutedPublicBetAction(executedBefore,*this);
     if(evidenceRound>=0 && evidenceRound<=3 && myAction>=PLAYER_ACTION_FOLD &&
        myAction<=PLAYER_ACTION_ALLIN)
         currentHand->recordPublicBetAction({myID,evidenceRound,static_cast<int>(myAction),
