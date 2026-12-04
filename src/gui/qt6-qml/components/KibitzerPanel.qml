@@ -459,6 +459,11 @@ Rectangle {
         nextCardFilter = "all"
     }
     function selectEducationPage(page) {
+        if (!educationSnapshot || !GameTable ||
+            !sameContext(educationSnapshot.liveContext,GameTable.kibitzerLiveContext())) {
+            explanationPopup.close()
+            return
+        }
         educationPage=page
         explanationTitle=page===0 ? qsTr("Equity") : page===1 ? qsTr("Hand analysis") : qsTr("Calculation")
     }
@@ -586,10 +591,8 @@ Rectangle {
     }
 
     function sameContext(a,b) {
-        // QVariant maps arrive with stable sorted keys; all values are
-        // public scalar fields, maps and lists, never live QObject pointers.
-        return a && b && Object.keys(a).length>0 &&
-               JSON.stringify(a)===JSON.stringify(b)
+        // Opaque identity of public state, generated in C++.
+        return typeof a==="string" && a.length>0 && a===b
     }
     function currentAdvice() {
         if (!myTurnNow || !visible || !GameTable) return null
@@ -607,6 +610,11 @@ Rectangle {
         liveExplanation = true
     }
     function invalidateAdvice() {
+        // Animation-only notifications can leave the public context
+        // unchanged. Keep the current explanation in that case.
+        if (visible && myTurnNow && GameTable && advice.status==="ready" &&
+            sameContext(advice.liveContext,GameTable.kibitzerLiveContext()))
+            return
         advicePending = true
         // Drop the stale map itself; every live row now disappears until
         // a fresh estimate arrives. Saved decision snapshots are separate.
@@ -619,8 +627,15 @@ Rectangle {
     }
     function refreshAdvice() {
         if (visible && myTurnNow && GameTable) {
+            var before=GameTable.kibitzerLiveContext()
+            if (!before) {
+                advice=({"status":"unavailable"})
+                advicePending=false
+                return
+            }
             var a = GameTable.kibitzerAdvice()
             advice = a.status==="ready" &&
+                     sameContext(before,a.liveContext) &&
                      sameContext(a.liveContext,GameTable.kibitzerLiveContext()) ?
                      a : ({"status":"unavailable"})
             advicePending = false

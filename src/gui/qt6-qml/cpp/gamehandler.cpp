@@ -53,6 +53,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QCryptographicHash>
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QSet>
@@ -2196,9 +2197,10 @@ QVariantMap GameHandler::kibitzerExplainDraw(const QVariantMap &snapshot) const
 
 // Cheap, deterministic public-state identity. No random numbers or hidden
 // cards. Used only to establish whether a live explanation is still current.
-QVariantMap GameHandler::kibitzerLiveContext() const
+QString GameHandler::kibitzerLiveContext() const
 {
-    if (!m_game || m_spectating || !isLocalGameRunning() || !isMyTurnToAct())
+    if (!m_game || m_spectating || m_waitingForNextHand || m_localGameOver ||
+        !m_canAct || !isLocalGameRunning() || !isMyTurnToAct())
         return {};
     auto hand = m_game->getCurrentHand();
     if (!hand || m_players.isEmpty() || m_boardCardCount < 0 ||
@@ -2206,14 +2208,24 @@ QVariantMap GameHandler::kibitzerLiveContext() const
         return {};
     const auto active = hand->getActivePlayerList();
     const auto bero = hand->getCurrentBeRo();
-    if (!active || !bero) return {};
+    const int street=int(hand->getCurrentRound());
+    if (!active || !bero || street<0 || street>3 ||
+        m_boardCardCount!=(street==0?0:street+2)) return {};
     const auto hero = m_players.at(0).toMap();
+    const auto ownSeats=hand->getSeatsList();
+    if (!ownSeats || ownSeats->empty() || ownSeats->front()->getMyID()!=0) return {};
+    // Only the hero's own cards may be checked against the engine. This
+    // guards the brief interval between a new hand and GUI card refresh.
+    int own[2];
+    ownSeats->front()->getMyCards(own);
+    if (own[0]!=hero.value("card0",-1).toInt() ||
+        own[1]!=hero.value("card1",-1).toInt()) return {};
     QVariantList cards, seats, actions;
     for (int i=0;i<m_boardCardCount;++i) cards.append(m_boardCards.at(i));
     for (const auto& p:*active) {
         const int id=p->getMyID();
         seats.append(QVariantMap{
-            {"seat",id},{"action",p->getMyAction()},{"cash",p->getMyCash()},
+            {"seat",id},{"action",int(p->getMyAction())},{"cash",p->getMyCash()},
             {"committed",p->getMySet()},{"button",p->getMyButton()},
             {"range",m_kibitzerManualRanges.value(id)},
             {"half",m_kibitzerContinueHalfPot.value(id)},
@@ -2224,7 +2236,7 @@ QVariantMap GameHandler::kibitzerLiveContext() const
             {"paid",a.paid},{"pot",a.potBefore},{"high",a.highestBefore},
             {"committed",a.committedBefore},{"cash",a.stackBefore},{"players",a.players}});
     }
-    return {{"game",m_gameId},{"handNumber",m_handNumber},{"hand",hand->getMyID()},
+    const QVariantMap context{{"session",m_kibitzerSessionId},{"game",m_gameId},{"handNumber",m_handNumber},{"hand",hand->getMyID()},
         {"phase",m_phaseText},{"street",int(hand->getCurrentRound())},
         {"hero",QVariantList{hero.value("card0",-1),hero.value("card1",-1)}},
         {"board",cards},{"seats",seats},{"actions",actions},{"pot",m_totalPot},
@@ -2233,6 +2245,11 @@ QVariantMap GameHandler::kibitzerLiveContext() const
         {"fullBetRule",bero->getFullBetRule()},{"allIn",hand->getAllInCondition()},
         {"samples",m_kibitzerMonteCarloRuns},{"threeBet",m_kibitzerThreeBetPercent},
         {"shortStack",m_kibitzerShortStackAdjustment}};
+    // Canonical Qt JSON from a sorted QVariantMap; compact opaque token
+    // avoids storing the full public ledger twice in every saved review.
+    return QString::fromLatin1(QCryptographicHash::hash(
+        QJsonDocument::fromVariant(context).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex());
 }
 
 QVariantMap GameHandler::kibitzerAdvice() const

@@ -9,6 +9,7 @@ on:
       - 'src/gui/qt6-qml/components/KibitzerPanel.qml'
       - 'tests/kibitzer/test_education_draws.cpp'
       - 'tests/kibitzer/test_education_vulnerability.cpp'
+      - 'tests/kibitzer/test_live_advice_freshness.js'
       - 'src/gui/qt6-qml/cpp/kibitzer_education_analysis.h'
       - 'tests/kibitzer/test_v117_staged_preflop.cpp'
       - 'tests/kibitzer/test_v117_public_adapter.cpp'
@@ -52,3 +53,5 @@ jobs:
           set -eu
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src/gui/qt6-qml/cpp -I src/engine/local_engine tests/kibitzer/test_education_vulnerability.cpp src/engine/local_engine/handevaluator.cpp -o /tmp/education-vulnerability
           /tmp/education-vulnerability
+      - name: Live explanation freshness logic
+        run: node tests/kibitzer/test_live_advice_freshness.js
