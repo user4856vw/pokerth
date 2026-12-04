@@ -27,6 +27,7 @@
 #include "kibitzer_call_shadow_v10.h"
 #include "kibitzer_bb_defense_v11.h"
 #include "kibitzer_fourbet_v115.h"
+#include "kibitzer_v117_public_adapter.h"
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
@@ -1870,6 +1871,62 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         d=KibitzerV115::apply(v11,bbV11);
     }
 
+    // V11.7 integration SHADOW. Do not execute a candidate while the live
+    // river continuation and complete public journal are still unverified.
+    // These are actual public engine values, not the bot's private state.
+    QVariantMap v117Shadow{{"mode",QStringLiteral("shadow-only")},
+                          {"status",QStringLiteral("not-preflop")}};
+    if(isPreflop && activeHand){
+        KibitzerV117Adapter::Snapshot s;
+        s.a=own0;s.b=own1;s.bb=evidenceBB;
+        s.pot=input.pot;s.price=input.price;s.minRaise=input.minRaise;s.maxRaise=input.maxRaise;
+        const KibitzerPreflop::Input chartDefaults;
+        s.defaultChart=m_kibitzerThreeBetPercent==chartDefaults.valueThreeBetPercent&&
+                       m_kibitzerShortStackAdjustment==chartDefaults.shortStackAdjustment;
+        s.priorHeroAction=input.alreadyBetThisStreet;
+        if(m_kibitzerHandId==activeHand->getMyID()){
+            for(const auto& item:m_kibitzerEvents){
+                if(item.toMap().value("phase").toString()==QLatin1String("Preflop"))
+                    s.priorHeroAction=true;
+            }
+        }
+        const auto seats=activeHand->getSeatsList();
+        const auto bero=activeHand->getCurrentBeRo();
+        const auto boardState=activeHand->getBoard();
+        s.comparable=comparable&&!sidePotUncertain&&!hasAllIn&&
+            rangeStatus==QLatin1String("baseline")&&visibleCount==0&&
+            activeHand->getCurrentRound()==GAME_STATE_PREFLOP&&seats&&bero&&boardState;
+        if(bero){
+            s.high=bero->getHighestSet();s.increment=bero->getMinimumRaise();
+            s.fullBetRule=bero->getFullBetRule();
+        }
+        if(boardState){
+            const qint64 authoritativePot=qint64(boardState->getPot())+boardState->getSets();
+            s.comparable=s.comparable&&authoritativePot==s.pot;
+        }
+        if(seats)for(const auto& p:*seats){
+            s.seats.push_back({p->getMyID(),p->getMyButton(),p->getMyCash(),
+                p->getMySet(),p->getMyAction(),bool(p->getMyActiveStatus())});
+        }
+        s.journal=fullJournal;
+        const auto projection=KibitzerV117Adapter::project(s);
+        v117Shadow["status"]=QString::fromLatin1(projection.reason);
+        v117Shadow["valid"]=projection.valid;
+        if(projection.valid){
+            const auto candidate=KibitzerV117::apply(projection.input,legacy,d);
+            v117Shadow["a1"]=candidate.a1;
+            v117Shadow["b4a"]=candidate.b4a;
+            v117Shadow["conflict"]=candidate.conflict;
+            v117Shadow["wouldChange"]=candidate.decision.action!=d.action||candidate.decision.amount!=d.amount;
+            v117Shadow["candidateReason"]=QString::fromLatin1(candidate.decision.reason);
+            v117Shadow["candidateAmount"]=candidate.decision.amount;
+            v117Shadow["priceIncreases"]=projection.input.a1.increases;
+            v117Shadow["tablePlayers"]=projection.input.b4a.tablePlayers;
+            v117Shadow["livePlayers"]=projection.input.b4a.livePlayers;
+            v117Shadow["priorActions"]=projection.input.b4a.priorActions;
+        }
+    }
+
     // Only near-pure reference actions are comparable as a categorical
     // disagreement. A mixed strategy is recorded as mixed, not an error.
     if (isPreflop) {
@@ -2038,7 +2095,8 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
         {QStringLiteral("remainingStack"), input.stack},
         {QStringLiteral("riverCounterraise"), input.riverFacingCounterraise},
         {QStringLiteral("preflopReference"), preflopAudit},
-        {QStringLiteral("strategyP0"), strategyAudit}
+        {QStringLiteral("strategyP0"), strategyAudit},
+        {QStringLiteral("v117PreflopShadow"), v117Shadow}
     };
 
     bool executed = true;
