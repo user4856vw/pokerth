@@ -23,3 +23,9 @@ The native parity fixture compares all 75 expectation values per root with the a
 ## Status
 
 The first production-side public exact river extraction and bounded parity gate are staged here. No live policy activation or release APK yet. Research archive and existing APK remain unchanged.
+
+### First integration results
+
+Run 47433416446 passed: both synthetic roots matched the archived solver in every one of their 75 scenario cells (150 total). Selected arms were 2 and 1, with worst-case advantages 1.54545 BB and 0.207561 BB, respectively. All earlier regression checks also passed. These are parity fixtures, not a fresh strategy-performance estimate.
+
+The next commit adds a separate complete public transaction journal to HandInterface, with pre/post debit checks. Bot actions and local Qt human fold/check/call/raise/all-in transactions populate it; the legacy inference journal remains unchanged. This is intentionally staged: live replay from blinds, authoritative refund/reopen semantics, non-GUI action path audit, and actual Qt compilation remain promotion gates. The journal's valid flag alone does not establish completeness. No playing policy consumes the new journal yet.
