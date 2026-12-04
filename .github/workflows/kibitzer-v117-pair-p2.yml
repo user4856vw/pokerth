@@ -1,0 +1,139 @@
+name: Pocket pair P2 future betting realization pilot
+on:
+  push:
+    branches: [experiment/kibitzer-v117-pair-p2-realization]
+    paths:
+      - 'tests/kibitzer/benchmark_v117_pair_p2.cpp'
+      - 'tests/kibitzer/benchmark_v116_river_exact_optimized.cpp'
+      - 'scripts/kibitzer_v117_pair_p2.py'
+      - '.github/workflows/kibitzer-v117-pair-p2.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair-census-recovered
+          path: recovered
+          run-id: 47300194266
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pair-census-*
+          path: raw
+          run-id: 47289301671
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v117_pair_p2.py plan
+      - name: Build and verify public-state continuation smoke
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_p2.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_pair_p2.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_p2.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/p2
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          rows=json.load(open("p2-meta.json"));lines=Path("p2-plan.txt").read_text().splitlines()
+          chosen=[]
+          for street in (1,2,3):
+              for opponents in (1,2):
+                  z=[r for r in rows if int(r["street"])==street and (int(r["opponents"])==1 if opponents==1 else int(r["opponents"])>=2)]
+                  if z:chosen.append(z[0]["id"])
+          assert len(chosen)>=3
+          Path("smoke.txt").write_text("".join(str(8*j)+" "+lines[i].split(" ",1)[1]+"\n" for j,i in enumerate(chosen)))
+          PY
+          /tmp/p2 smoke.txt 0 2 > smoke.csv
+          python3 - <<'PY'
+          from pathlib import Path
+          import csv
+          rows=list(csv.reader(open("smoke.csv")))
+          n=len(Path("smoke.txt").read_text().splitlines())
+          assert len(rows)==n*3*2*3 and all(len(r)==11 for r in rows)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2-plan
+          path: |
+            p2-plan.txt
+            p2-meta.json
+            smoke.csv
+  continuation:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p2-plan
+      - name: Public-only paired call/fold continuation
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s=Path("src/engine/local_engine/equitycalculator.cpp").read_text()
+          token="std::mt19937 seededRng(seed);"
+          assert s.count(token)==1
+          s=s.replace(token,"extern std::uint32_t researchEquitySeed;\n\tif(seed==0 && researchEquitySeed) { seed=researchEquitySeed++; if(!researchEquitySeed) researchEquitySeed=1; }\n\t"+token)
+          Path("/tmp/equitycalculator_p2.cpp").write_text(s)
+          PY
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_pair_p2.cpp src/engine/local_engine/aiengine4.cpp \
+            /tmp/equitycalculator_p2.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/p2
+          /usr/bin/time -v /tmp/p2 p2-plan.txt "$SHARD" 24 > "p2-$SHARD.csv" 2> "resource-$SHARD.txt"
+          cat "resource-$SHARD.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-continuation-${{ matrix.shard }}
+          path: |
+            p2-*.csv
+            resource-*.txt
+  aggregate:
+    needs: continuation
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p2-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p2-continuation-*
+          path: results
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_pair_p2.py report | tee p2-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-summary
+          path: |
+            p2-states.json
+            p2-cohorts.json
+            p2-report.txt

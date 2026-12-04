@@ -411,6 +411,34 @@ struct Table{
             return d;
         }
 #endif
+#ifdef KIBITZER_PAIR_P2
+        // Explicit independent stress hypotheses, not a proposed player
+        // policy. Inputs limited to actor's OWN cards, masked public board,
+        // public prices/stacks and actor count. No hero private card access.
+        if(street>0&&(opponentModel==9||opponentModel==10)){
+            uint32_t key=uint32_t(seed)^uint32_t(i*100003+street*1009+hist.size()*17);
+            if(!key)key=1;
+            const auto eq=EquityCalculator::equity(s.holeCards,s.boardCards,s.boardSize,s.opponents,nullptr,512,key);
+            if(eq.samples!=512||!std::isfinite(eq.equity))throw std::runtime_error("P2 stress equity");
+            int pr=price(i);
+            // Lower eligible-pot approximation: cap each contribution
+            // at actor's final call contribution. No credit for side pots
+            // actor cannot win. Multiway equity is a conservative proxy.
+            int cap=p[i].total+pr,eligible=0;
+            for(auto z:p)eligible+=std::min(z.total,cap);
+            AiDecision d{};
+            if(pr){d.action=eq.equity*(eligible+pr)>=pr?PLAYER_ACTION_CALL:PLAYER_ACTION_FOLD;return d;}
+            // Model 9: no voluntary postflop bets; model 10: value-pressure
+            // probe when equal additional stakes would have positive EV.
+            // Half pot is a declared experimental size, not calibrated.
+            if(opponentModel==10&&canRaise(i)&&eq.equity>1.0/(s.opponents+1)){
+                int paid=std::min(p[i].cash,std::max(minRaise(i),pot()/2));
+                d.action=high?PLAYER_ACTION_RAISE:PLAYER_ACTION_BET;
+                d.bet=paid;d.raise=paid;return d;
+            }
+            d.action=PLAYER_ACTION_CHECK;return d;
+        }
+#endif
         return AiEngine4::decide(s,personality);
     }
     void betting(int first){
