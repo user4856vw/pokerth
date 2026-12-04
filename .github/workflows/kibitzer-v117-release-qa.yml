@@ -1,0 +1,35 @@
+name: Kibitzer V11.7 release candidate focused QA
+on:
+  push:
+    branches: [release/kibitzer-v117-rc]
+    paths:
+      - 'src/gui/qt6-qml/cpp/kibitzer_board_analysis.h'
+      - 'src/gui/qt6-qml/cpp/kibitzer_v117_*.h'
+      - 'src/gui/qt6-qml/cpp/gamehandler.*'
+      - 'src/gui/qt6-qml/components/KibitzerPanel.qml'
+      - 'tests/kibitzer/test_education_draws.cpp'
+      - 'tests/kibitzer/test_v117_staged_preflop.cpp'
+      - '.github/workflows/kibitzer-v117-release-qa.yml'
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frozen source parity
+        run: |
+          set -eu
+          cmp tests/kibitzer/kibitzer_factorial_ab.h src/gui/qt6-qml/cpp/kibitzer_v117_a1_frozen.h
+          cmp tests/kibitzer/kibitzer_b4a_hu_shove.h src/gui/qt6-qml/cpp/kibitzer_v117_b4a_frozen.h
+          cmp tests/kibitzer/b4a_caps_generated.h src/gui/qt6-qml/cpp/kibitzer_v117_b4a_caps_frozen.h
+      - name: Isolated staged policy and draw-audit regression
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src/gui/qt6-qml/cpp -I src/engine/local_engine tests/kibitzer/test_v117_staged_preflop.cpp -o /tmp/v117-preflop
+          /tmp/v117-preflop
+          for t in education_draws strategy_p0; do
+            g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -I src/gui/qt6-qml/cpp -I src/engine/local_engine "tests/kibitzer/test_${t}.cpp" src/engine/local_engine/handevaluator.cpp -o "/tmp/${t}"
+            "/tmp/${t}"
+          done

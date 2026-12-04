@@ -82,7 +82,13 @@ struct Analysis {
     std::array<bool,52> drawOut{};
     std::array<double,52> drawOutEquity{};
 };
-inline Analysis analyze(int a,int b,const Board& board,int n) {
+// Optional educational audit. The policy's original Analysis and its
+// computed values remain unchanged. No concealed cards or game object.
+struct DrawBreakdown {
+    std::array<int,52> wins{},ties{},losses{};
+};
+inline Analysis analyze(int a,int b,const Board& board,int n,DrawBreakdown* details=nullptr) {
+    if(details) *details={};
     Analysis out;
     if(n<3||!valid(a,b,board,n))return out;
     out.valid=true;
@@ -118,6 +124,11 @@ inline Analysis analyze(int a,int b,const Board& board,int n) {
                 ++trials;wins+=improved>v;ties+=improved==v;losses+=improved<v;
             }
         if(trials){
+            if(details){
+                details->wins[c]=wins;
+                details->ties[c]=ties;
+                details->losses[c]=losses;
+            }
             out.drawOutEquity[c]=(wins+0.5*ties)/trials;
             if(losses==0)++out.unbeatableDrawOuts;
         }

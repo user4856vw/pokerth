@@ -20,6 +20,7 @@
 #include "kibitzer_preflop_position.h"
 #include "kibitzer_evidence_open_ranges.h"
 #include "kibitzer_strategy_p0.h"
+#include "kibitzer_board_analysis.h"
 #include "kibitzer_empirical_model.h"
 #include "kibitzer_response_v9.h"
 #include "kibitzer_consistency_v10.h"
@@ -2057,6 +2058,55 @@ QVariantMap GameHandler::kibitzerAutoplayStep()
     response["provisional"] = d.provisional;
     response["reason"] = QString::fromLatin1(d.reason);
     return response;
+}
+
+QVariantMap GameHandler::kibitzerExplainDraw(const QVariantMap &snapshot) const
+{
+    // Do NOT access m_game, m_players, the deck, RNG or the current board.
+    // The popup explains the exact displayed snapshot even if play advances.
+    QVariantMap out{{"status",QStringLiteral("unavailable")}};
+    if(snapshot.value("status").toString()!=QLatin1String("ready")) return out;
+    const auto hole=snapshot.value("heroCodes").toList();
+    const auto cards=snapshot.value("boardCodes").toList();
+    if(hole.size()!=2 || (cards.size()!=3 && cards.size()!=4)) return out;
+    const int n=static_cast<int>(cards.size());
+    const auto decode=[](const QVariant &v) {
+        bool ok=false;
+        const double x=v.toDouble(&ok);
+        return ok&&std::isfinite(x)&&x>=0&&x<52&&std::floor(x)==x?static_cast<int>(x):-1;
+    };
+    const int a=decode(hole[0]),b=decode(hole[1]);
+    KibitzerBoard::Board board{{-1,-1,-1,-1,-1}};
+    for(int i=0;i<n;++i) board[i]=decode(cards[i]);
+    if(!KibitzerBoard::valid(a,b,board,n)) return out;
+    KibitzerBoard::DrawBreakdown details;
+    const auto result=KibitzerBoard::analyze(a,b,board,n,&details);
+    if(!result.valid) return out;
+    QVariantList rows;
+    double sumShares=0.0;
+    for(int c=0;c<52;++c) if(result.drawOut[c]){
+        const int wins=details.wins[c],ties=details.ties[c],losses=details.losses[c];
+        const int total=wins+ties+losses;
+        if(total<=0) return out;
+        const double share=result.drawOutEquity[c];
+        sumShares+=share;
+        rows.append(QVariantMap{
+            {"card",c},{"wins",wins},{"ties",ties},{"losses",losses},
+            {"holdings",total},{"nextStreetShare",share},{"beatable",losses>0}
+        });
+    }
+    out["status"]=QStringLiteral("ready");
+    out["method"]=QStringLiteral("exact-uniform-HU-next-street-private-draw-v1");
+    out["unseenCards"]=52-2-n;
+    out["boardCount"]=n;
+    out["madeCategory"]=result.madeCategory;
+    out["nominalOuts"]=result.nominalDrawOuts;
+    out["unbeatableOuts"]=result.unbeatableDrawOuts;
+    out["beatableOuts"]=result.nominalDrawOuts-result.unbeatableDrawOuts;
+    out["nextCardProbability"]=double(result.nominalDrawOuts)/(52-2-n);
+    out["shareWeightedOuts"]=sumShares;
+    out["rows"]=rows;
+    return out;
 }
 
 QVariantMap GameHandler::kibitzerAdvice() const

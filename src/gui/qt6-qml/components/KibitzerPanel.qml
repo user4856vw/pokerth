@@ -235,6 +235,10 @@ Rectangle {
     property string explanationBody: ""
     property string replayResult: ""
     property var replayEvent: null
+    // Snapshot-scoped educational detail, cleared when the popup closes.
+    property var educationSnapshot: null
+    property string educationEquityBody: ""
+    property bool showingDrawDetails: false
     property var recentDecisions: []
     readonly property bool localEligible: GameTable && !GameTable.spectating
                                           && GameTable.isLocalGameRunning()
@@ -259,6 +263,9 @@ Rectangle {
         explanationBody = body
         replayResult = ""
         replayEvent = decision || null
+        educationSnapshot = null
+        educationEquityBody = ""
+        showingDrawDetails = false
         explanationPopup.open()
     }
     function rate(label, numerator, denominator) {
@@ -394,6 +401,52 @@ Rectangle {
              + "sampling margin, conditional on your assumptions being right. "
              + "That margin does NOT measure model or range-selection uncertainty."
         kb.explain("Equity — method and uncertainty", body)
+        if (a.boardCodes && (a.boardCodes.length === 3 || a.boardCodes.length === 4)) {
+            educationSnapshot = a
+            educationEquityBody = body
+        }
+    }
+    function explainDrawDetails() {
+        if (!educationSnapshot || !GameTable) return
+        if (showingDrawDetails) {
+            explanationTitle = qsTr("Equity — method and uncertainty")
+            explanationBody = educationEquityBody
+            showingDrawDetails = false
+            return
+        }
+        var a = educationSnapshot
+        var d = GameTable.kibitzerExplainDraw(a)
+        showingDrawDetails = true
+        explanationTitle = qsTr("Draw outs — exact next-card audit")
+        if (!d || d.status !== "ready") {
+            explanationBody = qsTr("No valid flop or turn snapshot is available.")
+            return
+        }
+        var body = qsTr("Captured hand: %1; board: %2.\n").arg(kb.cards(a.heroCodes)).arg(kb.cards(a.boardCodes))
+        body += qsTr("This counts new straights and flushes involving your hand when you have not already made a straight or better. Pair, set and backdoor draws are not included.\n\n")
+        body += qsTr("Nominal outs: %1. Unbeatable on the next street: %2. Beatable (potentially dirty): %3.\n")
+                  .arg(d.nominalOuts).arg(d.unbeatableOuts).arg(d.beatableOuts)
+        body += qsTr("Uniform next-card probability = %1 / %2 = %3.\n")
+                  .arg(d.nominalOuts).arg(d.unseenCards).arg(kb.fmt(100*d.nextCardProbability))
+        body += qsTr("This is a draw-completion probability, not your chance of winning the pot.\n\n")
+        if (d.rows.length > 0) {
+            body += qsTr("For each out, enumerate all legal two-card holdings of ONE uniformly random opponent after that card appears. The table shows outright wins, ties and losses at that next street.\n\n")
+            for (var i=0; i<d.rows.length; ++i) {
+                var r=d.rows[i]
+                body += kb.cardName(r.card) + " — "
+                     + (r.beatable ? qsTr("potentially dirty") : qsTr("unbeatable now")) + "\n"
+                body += qsTr("  %1 wins + ½ × %2 ties, %3 losses; %4 holdings.\n")
+                          .arg(r.wins).arg(r.ties).arg(r.losses).arg(r.holdings)
+                body += qsTr("  Share = (%1 + ½ × %2) / %3 = %4.\n")
+                          .arg(r.wins).arg(r.ties).arg(r.holdings).arg(kb.fmt(100*r.nextStreetShare))
+            }
+            body += qsTr("\nShare-weighted outs = sum of the above conditional shares = %1. This is an illustrative one-street, one-opponent discount, NOT a river-equity estimate or a strategic rule.\n")
+                      .arg(Number(d.shareWeightedOuts).toFixed(2))
+        } else {
+            body += qsTr("No qualifying one-card straight or flush completion in this snapshot. This does not imply zero equity.\n")
+        }
+        body += qsTr("\nImportant: on the flop, a later river card can still change the winner. Unbeatable now can include ties. On the turn, the next card is the river. Manual opponent ranges, multiple opponents, future betting, side pots and tournament prize value are not modeled in this separate exact diagnostic. Only your captured cards and public board are read.")
+        explanationBody = body
     }
     function explainAggression() {
         var a = kb.advice
@@ -1522,6 +1575,11 @@ Rectangle {
 
     Popup {
         id: explanationPopup
+        onClosed: {
+            kb.educationSnapshot = null
+            kb.educationEquityBody = ""
+            kb.showingDrawDetails = false
+        }
         parent: Overlay.overlay
         modal: true
         focus: true
@@ -1559,6 +1617,12 @@ Rectangle {
                     wrapMode: Text.WordWrap
                     text: kb.explanationBody
                 }
+            }
+            TrainerButton {
+                Layout.fillWidth: true
+                visible: kb.educationSnapshot !== null
+                text: kb.showingDrawDetails ? qsTr("BACK TO EQUITY") : qsTr("SHOW DRAW OUTS & CALCULATIONS")
+                onClicked: kb.explainDrawDetails()
             }
             TrainerButton {
                 Layout.fillWidth: true
