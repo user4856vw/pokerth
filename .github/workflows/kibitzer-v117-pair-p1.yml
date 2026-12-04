@@ -1,0 +1,113 @@
+name: Pocket pair P1 exact terminal HU audit
+on:
+  push:
+    branches: [experiment/kibitzer-v117-pair-p1-terminal]
+    paths:
+      - 'tests/kibitzer/benchmark_v117_pair_p1.cpp'
+      - 'scripts/kibitzer_v117_pair_p1.py'
+      - '.github/workflows/kibitzer-v117-pair-p1.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pair-census-recovered
+          path: recovered
+          run-id: 47300194266
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pair-census-*
+          path: raw
+          run-id: 47289301671
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+      - run: python3 scripts/kibitzer_v117_pair_p1.py plan
+      - name: Compile and smoke-test each street
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_pair_p1.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/p1
+          python3 - <<'PY'
+          from pathlib import Path
+          lines=Path("p1-plan.txt").read_text().splitlines()
+          chosen=[]
+          for street in (1,2,3):
+              p=next(x.split() for x in lines if int(x.split()[5])==street)
+              p[0]=str(8*(street-1));chosen.append(" ".join(p))
+          Path("smoke.txt").write_text("\n".join(chosen)+"\n")
+          PY
+          /tmp/p1 smoke.txt 0 > smoke.csv
+          test "$(wc -l < smoke.csv)" -eq 18
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p1-plan
+          path: |
+            p1-plan.txt
+            p1-meta.json
+            smoke.csv
+  exact:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p1-plan
+      - name: Exhaustive public-state payoff calculation
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -Wall -Wextra -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/benchmark_v117_pair_p1.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/p1
+          /usr/bin/time -v /tmp/p1 p1-plan.txt "$SHARD" > "p1-$SHARD.csv" 2> "resource-$SHARD.txt"
+          cat "resource-$SHARD.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-exact-${{ matrix.shard }}
+          path: |
+            p1-*.csv
+            resource-*.txt
+  aggregate:
+    needs: exact
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: p1-plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p1-exact-*
+          path: results
+      - run: |
+          set -euo pipefail
+          python3 scripts/kibitzer_v117_pair_p1.py report | tee p1-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-summary
+          path: |
+            p1-state-results.csv
+            p1-strata.csv
+            p1-report.txt
