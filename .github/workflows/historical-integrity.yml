@@ -1,0 +1,29 @@
+name: HIST-P0-002 Data Integrity and Coverage
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 90a49e90ed40adc3e44eaf3b80e3ceb73862cb3e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install projection dependency
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0
+      - name: Run bounded integrity audit
+        run: python scripts/probe_historical_integrity.py
+      - name: Save diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-integrity-report
+          path: historical-integrity-report.json
+          if-no-files-found: warn
+          retention-days: 7
