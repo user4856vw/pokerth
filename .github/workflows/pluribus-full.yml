@@ -1,0 +1,36 @@
+name: HIST-P0-004 Full Corpus Reconstruction
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P0-004.launch']
+permissions:
+  contents: read
+concurrency:
+  group: hist-p0-004
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P0-004 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 35a7b1ae60c983446e9856bae4aa054b63bd0a0c
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Reconstruct and independently validate
+        run: python scripts/audit_pluribus_full.py
+      - name: Save diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-full-report
+          path: pluribus-full-report.json
+          if-no-files-found: warn
+          retention-days: 7
