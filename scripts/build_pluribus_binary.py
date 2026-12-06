@@ -130,4 +130,31 @@ def main():
     report["seconds"]=time.monotonic()-start
     REPORT.write_text(json.dumps(report,indent=2)+"\n");print(json.dumps(report,indent=2),flush=True)
     return int(bool(report["errors"]))
-if __name__=="__main__":raise SystemExit(main())
+def preflight():
+    # Cheap deterministic feature checks before downloading the full corpus.
+    d={"street":"preflop","position":"BTN","active_count":2,
+       "opponents":[{"position":"BB","behind_bb":98,"street_committed_bb":1,"effective_behind_bb":98}],
+       "public_prefix":[["UTG","fold",0],["HJ","fold",0],["CO","fold",0]],
+       "pot_committed_bb":1.5,"call_bb":1,"behind_bb":100,"hole":["Kh","Qh"],"board":[],
+       "legal_mask":[True,True,True]}
+    n=0
+    with Path("pluribus-native-preflight.jsonl").open("w") as out:
+        for h,b in ((["Kh","Qh"],["Ah","7h","2c","Js","Td"]),
+                    (["As","2s"],["3s","4s","5s","4d","Ad"]),
+                    (["Ac","Ad"],["Ah","Ks","Kd","Kc","2d"]),
+                    (["8c","8d"],["9h","9s","Th","Jh","Qh"])):
+            for street,size in zip(STREETS,(0,3,4,5)):
+                x=json.loads(json.dumps(d));x["hole"]=h;x["board"]=b[:size];x["street"]=street
+                if size:
+                    x["call_bb"]=0;x["pot_committed_bb"]=6.5
+                    x["legal_mask"]=[False,True,True]
+                    x["public_prefix"] += [["BTN","raise",2.5],["BB","call",1.5],["board",b[:3]],["BB","check",0]]
+                    for c in b[3:size]:x["public_prefix"] += [["BTN","check",0],["board",[c]],["BB","check",0]]
+                k=canonical_state(x)
+                out.write(json.dumps({"state":x,"expected":{"keys":[encode(k[name]).hex() for name in NAMES]}})+"\n")
+                n+=1
+    print("Preflight vectors:",n)
+if __name__=="__main__":
+    import sys
+    if sys.argv[1:]==["--preflight"]:preflight()
+    else:raise SystemExit(main())
