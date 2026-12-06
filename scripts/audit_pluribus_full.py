@@ -19,6 +19,9 @@ REPORT=Path("pluribus-full-report.json")
 DB=Path("pluribus-reference.sqlite")
 FIELDS_FULL=FIELDS+["finishing_stacks","ante_trimming_status"]
 RANK="23456789TJQKA"
+COLUMNS=("id","source_path","session","cohort","street","position","hand_class",
+         "active_count","exact_prefix","shape_prefix","state_json","action","amount_bb")
+INSERT="INSERT INTO decisions ("+",".join(COLUMNS)+") VALUES ("+",".join("?" for _ in COLUMNS)+")"
 
 def need(ok,message):
     if not ok: raise ValueError(message)
@@ -109,7 +112,6 @@ def main():
             "Parquet body budget excludes dependency installation and protocol overhead."]}
     start=time.monotonic()
     counts=collections.Counter()
-    hist=collections.Counter()
     signatures=set()
     seen_paths=set()
     session_set=set()
@@ -131,6 +133,15 @@ def main():
           active_count INTEGER NOT NULL, exact_prefix TEXT, shape_prefix TEXT,
           state_json TEXT NOT NULL, action TEXT NOT NULL, amount_bb REAL NOT NULL);
         """)
+        # Exercise the actual insertion path before processing the corpus.
+        con.execute("SAVEPOINT insert_smoke")
+        test_row=("smoke#0","smoke","smoke","human_candidate","preflop","UTG","AA",6,"[]","[]","{}","fold",0.0)
+        con.execute(INSERT,test_row)
+        need(con.execute("SELECT id, action FROM decisions").fetchone()==("smoke#0","fold"),"SQLite insert smoke test failed")
+        con.execute("ROLLBACK TO insert_smoke")
+        con.execute("RELEASE insert_smoke")
+        need(con.execute("SELECT count(*) FROM decisions").fetchone()[0]==0,"Smoke test rollback failed")
+        report["sqlite_insert_smoke"]="pass"
         with remote.RemoteFile(f["url"],f["size"]) as rf:
             p=pq.ParquetFile(rf,pre_buffer=False)
             candidates=[]
@@ -175,13 +186,17 @@ def main():
                         for d in ds:
                             h=hand_class(d["hole"])
                             state=private_projection(d)
-                            con.execute("INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            con.execute(INSERT,
                               (path+"#"+str(d["index"]),path,session,d["cohort"],d["street"],d["position"],h,
                                d["active_count"],prefix_key(d,True) if d["street"]=="preflop" else None,
                                prefix_key(d,False) if d["street"]=="preflop" else None,
                                json.dumps(state,separators=(",",":")),d["action"],d["amount_bb"]))
-                            hist[(d["cohort"],d["street"],d["position"],h)]+=1
                         con.commit()
+                        counts["persisted_hands"]+=1
+                        counts["persisted_decisions"]+=len(ds)
+                    except sqlite3.Error:
+                        con.rollback()
+                        raise
                     except Exception as e:
                         con.rollback()
                         counts["rejected"]+=1
@@ -208,7 +223,10 @@ def main():
             report.setdefault("preflop_coverage",{})[key]={"counts":dict(bins),"seconds":time.monotonic()-t}
         report["database_integrity"]=con.execute("PRAGMA integrity_check").fetchone()[0]
         report["database_rows"]=con.execute("SELECT count(*) FROM decisions").fetchone()[0]
-        report["distribution"]=[dict(cohort=c,street=s,position=p,hand_class=h,count=n) for (c,s,p,h),n in sorted(hist.items())]
+        report["distribution"]=[dict(cohort=c,street=s,position=p,hand_class=h,count=n) for c,s,p,h,n in con.execute("SELECT cohort,street,position,hand_class,count(*) FROM decisions GROUP BY 1,2,3,4")]
+        need(report["database_rows"]==counts["persisted_decisions"] and report["database_rows"]>0,"persisted decision count mismatch")
+        need(con.execute("SELECT count(DISTINCT source_path) FROM decisions").fetchone()[0]==counts["persisted_hands"],"persisted hand count mismatch")
+        need(sum(x["count"] for x in report["distribution"])==report["database_rows"],"distribution count mismatch")
         report["street_counts"]=[dict(cohort=c,street=s,count=n) for c,s,n in con.execute("SELECT cohort,street,count(*) FROM decisions GROUP BY 1,2")]
     except Exception as e:
         report["errors"].append(str(e))
@@ -220,7 +238,7 @@ def main():
             sqlite_bytes=DB.stat().st_size if DB.exists() else 0)
         REPORT.write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps({k:v for k,v in report.items() if k!="distribution"},indent=2),flush=True)
-    return 0 if not report["errors"] and counts["independent_pass"]==EXPECTED and counts["rejected"]==0 and leak_hands==100 and report.get("database_integrity")=="ok" else 1
+    return 0 if not report["errors"] and counts["independent_pass"]==EXPECTED and counts["rejected"]==0 and counts["persisted_hands"]==EXPECTED and leak_hands==100 and report.get("database_integrity")=="ok" else 1
 
 if __name__=="__main__":
     raise SystemExit(main())
