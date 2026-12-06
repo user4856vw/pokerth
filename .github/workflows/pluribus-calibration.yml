@@ -1,0 +1,42 @@
+name: HIST-P0-008 Probability Calibration
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P0-008.launch']
+permissions:
+  contents: read
+concurrency:
+  group: hist-p0-008
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P0-008 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c422a556b2f233aec85e15419b4555d952176987
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Regenerate validated corpus with independent pre-action legal masks
+        env:
+          HIST_CAPTURE_LEGAL: '1'
+        run: python scripts/audit_pluribus_full.py
+      - name: Paired nested calibration audit
+        run: python scripts/audit_pluribus_calibration.py
+      - name: Save diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-calibration-report
+          path: |
+            pluribus-full-report.json
+            pluribus-calibration-report.json
+          if-no-files-found: warn
+          retention-days: 7
