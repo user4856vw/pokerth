@@ -1,0 +1,52 @@
+name: HIST-P1-003 Adversarial QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P1-003.launch']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hist-p1-003
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P1-003 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 84552384d8e78101b77a5535e66aa035325c17c7
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pluribus-compact-v2
+          run-id: 47707298328
+          github-token: ${{ github.token }}
+      - name: Verify artifact and prepare disposable corruption fixtures
+        run: python3 scripts/make_pluribus_corrupt_fixtures.py pluribus-compact-v2.sqlite corrupt
+      - name: Install native dependencies if needed
+        run: |
+          if ! printf '#include <nlohmann/json.hpp>\n#include <sqlite3.h>\n#include <zlib.h>\n' | g++ -x c++ -fsyntax-only -; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends nlohmann-json3-dev libsqlite3-dev zlib1g-dev
+          fi
+      - name: Compile adversarial harness with ASan and UBSan
+        run: g++ -std=c++17 -O1 -g -Wall -Wextra -pedantic -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie scripts/native/pluribus_adversarial.cpp -lsqlite3 -lz -pthread -o pluribus-adversarial
+      - name: Adversarial native tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ./pluribus-adversarial pluribus-compact-v2.sqlite corrupt
+          echo 'f44905ad54645e1981fe120b96cfa36d7c775a7bd77e5f739aa6167a4a355d1f  pluribus-compact-v2.sqlite' | sha256sum -c -
+      - name: Save QA report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-adversarial-report
+          path: pluribus-adversarial-report.json
+          if-no-files-found: warn
+          retention-days: 7
