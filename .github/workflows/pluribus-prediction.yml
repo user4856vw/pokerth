@@ -1,0 +1,40 @@
+name: HIST-P0-006 Predictive Validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P0-006.launch']
+permissions:
+  contents: read
+concurrency:
+  group: hist-p0-006
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P0-006 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3de95b6bf825c823032e1e365e1b584567791201
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Regenerate independently validated corpus
+        run: python scripts/audit_pluribus_full.py
+      - name: Evaluate session-disjoint action prediction
+        run: python scripts/audit_pluribus_prediction.py
+      - name: Save diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-prediction-report
+          path: |
+            pluribus-full-report.json
+            pluribus-prediction-report.json
+          if-no-files-found: warn
+          retention-days: 7
