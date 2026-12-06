@@ -109,7 +109,7 @@ Query query(const J& d){
  for(auto c:h)need(seen.insert(4*c.r+c.s).second,"duplicate card");
  for(auto c:b)need(seen.insert(4*c.r+c.s).second,"duplicate card");
  double pot=num(d.at("pot_committed_bb")),call=num(d.at("call_bb")),behind=num(d.at("behind_bb"));
- need(behind>0&&call<=behind,"actor stack");need(d.at("active_count").is_number_integer(),"active count type");
+ need(behind>0&&call<=behind,"actor stack");need(d.at("active_count").is_number_integer()&&d.at("active_count")>=2&&d.at("active_count")<=6,"active count type/range");
  int active=d.at("active_count");auto& opp=d.at("opponents");need(opp.is_array()&&active>=2&&active<=6&&opp.size()==size_t(active-1),"active count");
  std::set<int> poss={pos};std::vector<std::string> opos;double maxeff=0;bool ip=true,oop=true;
  for(auto& o:opp){fields(o,{"position","behind_bb","street_committed_bb","effective_behind_bb"});int p=idx(positions,o.at("position"));
@@ -161,7 +161,7 @@ void enc(Key& b,const J& j){
 Key encode(const J& j){Key b;enc(b,j);return b;}
 std::string hex(const Key& b){std::string s;const char* h="0123456789abcdef";for(auto x:b){s+=h[x>>4];s+=h[x&15];}return s;}
 struct DB{sqlite3* db=nullptr;explicit DB(const char* path){int rc=sqlite3_open_v2(path,&db,SQLITE_OPEN_READONLY,nullptr);if(rc!=SQLITE_OK){if(db)sqlite3_close(db);db=nullptr;throw std::runtime_error("open database");}sqlite3_exec(db,"PRAGMA query_only=ON",nullptr,nullptr,nullptr);}~DB(){sqlite3_close(db);}DB(const DB&)=delete;};
-struct Stmt{sqlite3_stmt* s=nullptr;Stmt(DB& d,const char* sql){need(sqlite3_prepare_v2(d.db,sql,-1,&s,nullptr)==SQLITE_OK,"prepare SQL");}~Stmt(){sqlite3_finalize(s);}void integer(int i,int v){need(sqlite3_bind_int(s,i,v)==SQLITE_OK,"bind integer");}void blob(int i,const Key& b){need(sqlite3_bind_blob(s,i,b.data(),int(b.size()),SQLITE_TRANSIENT)==SQLITE_OK,"bind blob");}bool next(){int x=sqlite3_step(s);need(x==SQLITE_ROW||x==SQLITE_DONE,"SQL step");return x==SQLITE_ROW;}int get(int i){return sqlite3_column_int(s,i);}std::string str(int i){auto p=sqlite3_column_text(s,i);need(p,"null text");return reinterpret_cast<const char*>(p);}void reset(){need(sqlite3_reset(s)==SQLITE_OK,"SQL reset");sqlite3_clear_bindings(s);}};
+struct Stmt{sqlite3_stmt* s=nullptr;Stmt(DB& d,const char* sql){need(sqlite3_prepare_v2(d.db,sql,-1,&s,nullptr)==SQLITE_OK,"prepare SQL");}~Stmt(){sqlite3_finalize(s);}void integer(int i,int v){need(sqlite3_bind_int(s,i,v)==SQLITE_OK,"bind integer");}void blob(int i,const Key& b){need(sqlite3_bind_blob(s,i,b.data(),int(b.size()),SQLITE_TRANSIENT)==SQLITE_OK,"bind blob");}bool next(){int x=sqlite3_step(s);need(x==SQLITE_ROW||x==SQLITE_DONE,"SQL step");return x==SQLITE_ROW;}int get(int i){need(sqlite3_column_type(s,i)==SQLITE_INTEGER,"SQL integer type");auto v=sqlite3_column_int64(s,i);need(v>=-2147483648LL&&v<=2147483647LL,"SQL integer range");return int(v);}std::string str(int i){auto p=sqlite3_column_text(s,i);need(p,"null text");return reinterpret_cast<const char*>(p);}void reset(){need(sqlite3_reset(s)==SQLITE_OK,"SQL reset");sqlite3_clear_bindings(s);}};
 IDs unpack(const Key& b,int n,int expected){
  need(n>=0&&expected>=0&&expected<=n&&n<=1000000,"posting bounds");
  Key raw(size_t(expected)*5+1);z_stream z{};need(inflateInit(&z)==Z_OK,"inflate init");
@@ -221,22 +221,26 @@ class Engine{
   Stmt version(db,"PRAGMA user_version");need(version.next()&&version.get(0)==2,"schema version");
   Stmt tok(db,"SELECT v FROM meta WHERE k='key_tokens'");need(tok.next()&&J::parse(tok.str(0))==J(tokens),"token dictionary");
   Stmt p(db,"SELECT id,cohort,street,n FROM partition");while(p.next()){
-   int id=p.get(0);Partition x;x.cohort=p.str(1);x.street=p.str(2);x.n=p.get(3);need(x.n>0&&x.n<=1000000,"partition bound");
+   int id=p.get(0);Partition x;x.cohort=p.str(1);x.street=p.str(2);x.n=p.get(3);need(x.n>0&&x.n<=1000000,"partition bound");need(x.cohort=="AI"||x.cohort=="human_candidate","unknown cohort");idx(streets,x.street);
    Stmt a(db,"SELECT ordinal,action FROM decision WHERE partition_id=? ORDER BY ordinal");a.integer(1,id);
    while(a.next()){need(a.get(0)==int(x.labels.size()),"label ordinal");x.labels.push_back(aclass(a.get(1)));}need(int(x.labels.size())==x.n,"label count");parts.emplace(id,std::move(x));
-  }need(parts.size()==8,"partitions");
+  }need(parts.size()==8,"partitions");std::set<std::pair<std::string,std::string>> combinations;for(auto& [id,p]:parts){(void)id;combinations.emplace(p.cohort,p.street);}need(combinations.size()==8,"partition combinations");
  }
  const Partition& partition(int id)const{return parts.at(id);}
  Nodes lookup(int pid,const Query& q){
   Nodes ns{};const auto& p=partition(pid);
-  for(int i=0;i<9;++i){auto k=encode(q.keys[i]);node.integer(1,pid);node.integer(2,i);node.blob(3,k);
+  for(int i=0;i<9;++i){auto k=encode(q.keys[i]);struct ResetOnExit{sqlite3_stmt* s;~ResetOnExit(){sqlite3_reset(s);sqlite3_clear_bindings(s);}} guard{node.s};node.integer(1,pid);node.integer(2,i);node.blob(3,k);
    if(node.next()){
     auto& n=ns[i];n.exists=true;for(int j=0;j<9;++j)n.stat[j]=node.get(j);
+    for(int j=0;j<3;++j)need(n.stat[j]>=0&&n.stat[j]<=p.n,"node action count bounds");
     need(total(n)>0&&total(n)<=p.n&&n.stat[3]>0&&n.stat[3]<=total(n),"node count bounds");
+    int count=total(n);for(int j=4;j<=7;++j)need(n.stat[j]>0&&n.stat[j]<=count,"node diversity bounds");
+    bool eligible=n.stat[3]>=10&&n.stat[4]>=5&&n.stat[6]<=.4*count&&(p.cohort!="human_candidate"||(n.stat[5]>=3&&n.stat[7]<=.5*count));
+    need(n.stat[8]==int(eligible),"node eligibility inconsistent");
     for(int j=0;j<3;++j)need(n.stat[j]>=0&&(q.mask[j]||n.stat[j]==0),"node legal counts");
     int len=sqlite3_column_bytes(node.s,9);auto ptr=static_cast<const unsigned char*>(sqlite3_column_blob(node.s,9));
     need(ptr&&len>0&&len<=5*p.n+1024,"posting blob bound");n.posting.assign(ptr,ptr+len);need(!node.next(),"duplicate node");
-   }node.reset();
+   }
   }return ns;
  }
  J provenance(int pid,Node& n){
