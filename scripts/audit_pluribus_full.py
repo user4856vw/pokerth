@@ -4,6 +4,7 @@ import collections
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import sqlite3
@@ -29,7 +30,7 @@ def need(ok,message):
 def equal(a,b):
     return math.isclose(a,b,abs_tol=1e-8,rel_tol=0)
 
-def replay(row,decisions):
+def replay(row,decisions,capture_legal=False):
     from pokerkit import HandHistory
     # Compare pre-action state immediately preceding each explicit betting action.
     # HandHistory can repair missing actions: reject any implicit betting actions.
@@ -39,6 +40,7 @@ def replay(row,decisions):
     previous=None
     n=0
     operation_count=0
+    previous_legal=None
     for state,action in hh.state_actions:
         ops=state.operations[operation_count:]
         operation_count=len(state.operations)
@@ -61,11 +63,19 @@ def replay(row,decisions):
                 j=POSITIONS.index(o["position"])
                 need(statuses[j] and equal(stacks[j]/bb,o["behind_bb"]) and
                      equal(bets[j]/bb,o["street_committed_bb"]),"opponent state mismatch")
+            if capture_legal:
+                need(previous_legal is not None,"missing pre-action legal set")
+                observed={"f":0,"cc":1,"cbr":2}[w[1]]
+                need(previous_legal[observed],"observed action outside independent legal set")
+                d["legal_mask"]=list(previous_legal)
             op=betting[0]
             need(op.player_index==i,"operation actor mismatch")
             if w[1]=="cc": need(equal(op.amount/bb,d["amount_bb"]),"call amount mismatch")
             if w[1]=="cbr": need(equal((op.amount-bets[i])/bb,d["amount_bb"]),"raise amount mismatch")
         else: need(not betting,"implicit betting action in independent replay")
+        if capture_legal:
+            previous_legal=(bool(state.can_fold()),bool(state.can_check_or_call()),
+                            bool(state.can_complete_bet_or_raise_to())) if state.actor_index is not None else None
         previous=(state.actor_index,state.checking_or_calling_amount,state.total_pot_amount,
                   tuple(state.stacks),tuple(state.bets),tuple(state.statuses),state.street_index)
     need(n==len(decisions),"missing independent decisions")
@@ -180,7 +190,7 @@ def main():
                             leak_hands+=1
                         with warnings.catch_warnings(record=True) as caught:
                             warnings.simplefilter("always")
-                            replay(row,ds)
+                            replay(row,ds,capture_legal=os.environ.get('HIST_CAPTURE_LEGAL')=='1')
                         counts["pokerkit_warnings"]+=len(caught)
                         counts["independent_pass"]+=1
                         for d in ds:
