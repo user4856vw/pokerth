@@ -1,0 +1,40 @@
+name: HIST-P0-005 Contextual Matching
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P0-005.launch']
+permissions:
+  contents: read
+concurrency:
+  group: hist-p0-005
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P0-005 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2f295194dff6671fe3b1ad069dd2c7b1a076922
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Regenerate independently validated corpus
+        run: python scripts/audit_pluribus_full.py
+      - name: Measure contextual matching and coverage
+        run: python scripts/audit_pluribus_matching.py
+      - name: Save diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-matching-report
+          path: |
+            pluribus-full-report.json
+            pluribus-matching-report.json
+          if-no-files-found: warn
+          retention-days: 7
