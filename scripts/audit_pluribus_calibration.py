@@ -123,7 +123,8 @@ def fit_calibration(records,baseline=False):
     # Predeclared engineering gate, not a significance test:
     # allow at most .005 absolute mean loss and Brier cost, require
     # legal floor >= .001, and reduce the top 1% mean loss.
-    viable=[x for x in trials[1:] if x["min_legal_probability"]>=FLOOR-1e-12
+    viable=[x for x in trials[1:] if x["config"][2]/3>=FLOOR-1e-12
+            and x["min_legal_probability"]>=FLOOR-1e-12
             and x["log_loss"]<=raw["log_loss"]+MEAN_BUDGET
             and x["brier"]<=raw["brier"]+BRIER_BUDGET
             and x["tail_1pct_mean_loss"]<raw["tail_1pct_mean_loss"]]
@@ -251,7 +252,8 @@ def main():
         compact["results"][k]={"coverage":a["coverage"],"n":a["n"],"accepted":a["accepted"],"levels":a["levels"],
           "all":slim(a["all"]),"accepted_only":slim(a["accepted_only"]),
           "folds":[{x:y for x,y in f.items() if not x.startswith("inner_")} for f in v["folds"]],
-          "worst_raw_cases":[{x:y for x,y in w.items() if x not in ("state","raw_prior_trace")} for w in v["worst_raw_cases"]]}
+          "worst_raw_cases":[{x:y for x,y in w.items() if x not in ("state","raw_prior_trace")} for w in v["worst_raw_cases"]],
+          "worst_raw_case_trace":v["worst_raw_cases"][:1]}
     print(json.dumps(compact,indent=2),flush=True)
     return int(bool(report["errors"]))
 
