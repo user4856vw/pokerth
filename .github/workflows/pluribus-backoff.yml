@@ -1,0 +1,42 @@
+name: HIST-P0-007 Hierarchical Backoff
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P0-007.launch']
+permissions:
+  contents: read
+concurrency:
+  group: hist-p0-007
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P0-007 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 672add907515ae2885ef8bd56309ceb7b62882da
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Regenerate validated corpus with independent pre-action legal masks
+        env:
+          HIST_CAPTURE_LEGAL: '1'
+        run: python scripts/audit_pluribus_full.py
+      - name: Nested grouped backoff validation
+        run: python scripts/audit_pluribus_backoff.py
+      - name: Save diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-backoff-report
+          path: |
+            pluribus-full-report.json
+            pluribus-backoff-report.json
+          if-no-files-found: warn
+          retention-days: 7
