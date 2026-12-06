@@ -29,7 +29,7 @@ const std::vector<std::string> actions={"fold","check","call","bet","raise"};
 const std::vector<std::string> tokens={"base","public0","public1","public_board","card0","card1","combined0","combined1","exact_line","SB","BB","UTG","HJ","CO","BTN","IP","OOP","middle","self","other","none","board","fold","check","call","bet","raise"};
 const std::string ranks="23456789TJQKA", suits="cdhs";
 void need(bool x,const char* s){if(!x)throw std::runtime_error(s);}
-J arr(std::initializer_list<J> x){return J::array(x);}
+J arr(std::initializer_list<J> x){J result=J::array();for(const auto& value:x){result.push_back(value);}return result;}
 int idx(const std::vector<std::string>& v,const std::string& x){auto p=std::find(v.begin(),v.end(),x);need(p!=v.end(),"unknown enum");return int(p-v.begin());}
 int bucket(double x,std::initializer_list<double> b){return int(std::count_if(b.begin(),b.end(),[&](double v){return x>=v;}));}
 double num(const J& j){need(j.is_number(),"not number");double d=j.get<double>();need(std::isfinite(d)&&d>=0,"invalid amount");return d;}
@@ -187,7 +187,8 @@ struct Raw{P simple,base;std::array<P,5> stages;std::array<int,5> supports;};
 Raw raw(const Nodes& n,const Query& q,double prior=0){
  auto upd=[&](int i,P p,double a=20){return n[i].exists?posterior(counts(n[i]),p,a):p;};
  Raw r{};P p=upd(0,uniform(q),3);r.simple=p;
- for(int i=1;i<4;++i)p=upd(i,mix(p,q,prior));r.base=p;
+ for(int i=1;i<4;++i){p=upd(i,mix(p,q,prior));}
+ r.base=p;
  for(auto chain: {std::vector<int>{4,5},std::vector<int>{6,7,8}}){p=r.base;for(int i:chain){p=upd(i,mix(p,q,prior));r.stages[i-4]=p;r.supports[i-4]=n[i].exists&&n[i].stat[8]?n[i].stat[3]:0;}}
  valid(r.simple,q);valid(r.base,q);for(auto p:r.stages)valid(p,q);return r;
 }
@@ -207,7 +208,8 @@ std::array<P,9> estimators(Nodes& nodes,const Query& q,const Partition& p,int st
  out[0]=mix(fold(unique,20),q,.01);out[1]=mix(fold(shells,20),q,.003);out[2]=mix(fold(shells,20),q,.01);out[3]=mix(fold(shells,50),q,.003);
  out[4]=mix(posterior(direct,posterior(comp,u,3),20),q,.003);out[5]=mix(posterior(direct,posterior(comp,u,3),50),q,.003);
  for(int i=0;i<3;++i)out[6+i]=mix(posterior(direct,u,std::array<int,3>{3,10,20}[i]),q,.003);
- for(auto v:out)valid(v,q,.001);return out;
+ for(auto v:out){valid(v,q,.001);}
+ return out;
 }
 void close(P a,const J& b){need(b.is_array()&&b.size()==3,"gold probability shape");for(int i=0;i<3;++i)need(std::abs(a[i]-b[i].get<double>())<=1e-12,"probability parity");}
 class Engine{
