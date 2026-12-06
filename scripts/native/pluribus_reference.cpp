@@ -146,7 +146,7 @@ Query query(const J& d){
  auto& mask=d.at("legal_mask");need(mask.is_array()&&mask.size()==3,"mask size");
  Query q{};for(int i=0;i<3;++i){need(mask[i].is_boolean(),"mask type");q.mask[i]=mask[i];}
  need(q.mask[0]||q.mask[1]||q.mask[2],"empty mask");
- for(size_t i=0;i<ks.size();++i)q.keys.push_back(arr({mask,arr({names[i],ks[i]})}));
+ for(size_t i=0;i<ks.size();++i)q.keys.push_back(arr({mask,ks[i]}));
  return q;
 }
 void varint(Key& b,uint64_t v){need(v<4294967296ULL,"key varint bound");while(v>=128){b.push_back((v&127)|128);v>>=7;}b.push_back(v);}
@@ -253,7 +253,22 @@ int fixture(const std::string& street,const Raw& r){
 }
 double ms(Clock::time_point t){return std::chrono::duration<double,std::milli>(Clock::now()-t).count();}
 J latency(std::vector<double> v){if(v.empty())return J::object();std::sort(v.begin(),v.end());return {{"p50",v[size_t(std::ceil(.5*v.size()))-1]},{"p95",v[size_t(std::ceil(.95*v.size()))-1]},{"max",v.back()}};}
+void verify_keys(const Query& q,const J& expected,const J& state){
+ for(int i=0;i<9;++i){
+  auto actual=hex(encode(q.keys[i]));
+  if(actual!=expected.at("keys")[i].get<std::string>()){
+   throw std::runtime_error("binary feature key parity at "+names[i]+": expected="+expected.at("keys")[i].get<std::string>()+" actual="+actual+" decoded_actual="+q.keys[i].dump()+" state="+state.dump());
+  }
+ }
+}
 int main(int argc,char** argv){
+ if(argc==3&&std::string(argv[1])=="--keys-only"){
+  try{
+   std::ifstream input(argv[2]);need(bool(input),"preflight file");std::string line;int n=0;
+   while(std::getline(input,line)){auto v=J::parse(line);verify_keys(query(v.at("state")),v.at("expected"),v.at("state"));++n;}
+   need(n>0,"empty key preflight");std::cout<<"Native key preflight passed: "<<n<<" queries\n";return 0;
+  }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
+ }
  J report={{"errors",J::array()},{"queries",0},{"keys_checked",0},{"node_checks",0},{"probability_vectors",0},{"provenance_checks",0},{"fixture_checks",0}};
  auto start=Clock::now();
  try{
@@ -262,8 +277,8 @@ int main(int argc,char** argv){
   while(std::getline(input,line)){
    auto v=J::parse(line);int pid=v.at("partition");auto& state=v.at("state");auto& expected=v.at("expected");auto& p=engine.partition(pid);
    need(p.cohort==v.at("cohort")&&p.street==state.at("street"),"partition scope mismatch");
-   auto t=Clock::now();auto q=query(state);auto ns=engine.lookup(pid,q);auto r=raw(ns,q);index_times[p.cohort+":"+p.street].push_back(ms(t));
-   for(int i=0;i<9;++i){need(hex(encode(q.keys[i]))==expected.at("keys")[i],"binary feature key parity");report["keys_checked"]=report["keys_checked"].get<int>()+1;
+   auto t=Clock::now();auto q=query(state);verify_keys(q,expected,state);auto ns=engine.lookup(pid,q);auto r=raw(ns,q);index_times[p.cohort+":"+p.street].push_back(ms(t));
+   for(int i=0;i<9;++i){report["keys_checked"]=report["keys_checked"].get<int>()+1;
     auto& e=expected.at("nodes")[i];need(ns[i].exists==!e.is_null(),"node presence parity");if(ns[i].exists)need(J(ns[i].stat)==e,"node statistics parity");report["node_checks"]=report["node_checks"].get<int>()+1;}
    close(r.simple,expected.at("simple"));close(r.base,expected.at("baseline"));report["probability_vectors"]=report["probability_vectors"].get<int>()+2;
    for(int i=0;i<5;++i){auto& e=expected.at("stages")[i];close(r.stages[i],e[0]);need(r.supports[i]==e[1],"eligibility parity");report["probability_vectors"]=report["probability_vectors"].get<int>()+1;}
