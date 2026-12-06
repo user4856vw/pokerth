@@ -8,6 +8,7 @@ import random
 import re
 import sqlite3
 import time
+import zlib
 from pathlib import Path
 from audit_pluribus_full import DB, hand_class, RANK, need
 
@@ -156,8 +157,14 @@ def main():
         con=sqlite3.connect(DB)
         need(con.execute("PRAGMA integrity_check").fetchone()[0]=="ok","source DB corrupt")
         need(con.execute("SELECT count(DISTINCT source_path) FROM decisions").fetchone()[0]==10000,"source hands incomplete")
+        index_start=time.monotonic()
+        raw_state_bytes=0
+        compressed_state_bytes=0
         for id,path,session,cohort,street,state_json,action in con.execute(
             "SELECT id,source_path,session,cohort,street,state_json,action FROM decisions ORDER BY id"):
+            blob=state_json.encode("utf-8")
+            raw_state_bytes+=len(blob)
+            compressed_state_bytes+=len(zlib.compress(blob,level=3))
             d=json.loads(state_json)
             need("action" not in d and "amount_bb" not in d,"label leakage into stored state")
             entries={}
@@ -170,6 +177,8 @@ def main():
             grouped[(cohort,street)].append(entries)
         con.close()
         report["input_decisions"]=sum(map(len,grouped.values()))
+        report["index_build_seconds"]=time.monotonic()-index_start
+        report["storage_diagnostic"]={"existing_sqlite_bytes":DB.stat().st_size,"raw_state_json_bytes":raw_state_bytes,"per_record_zlib_bytes":compressed_state_bytes,"note":"Lossless state payload only; not a compact database size."}
         results={}
         for (cohort,street),rows in sorted(grouped.items()):
             sample=rng.sample(rows,min(N_QUERY,len(rows)))
@@ -179,7 +188,9 @@ def main():
                 stats={label(t):C.Counter() for t in SIZES}
                 sums={label(t):C.Counter() for t in SIZES}
                 tvs={label(t):[] for t in SIZES}
+                timings=[]
                 for item in sample:
+                    tick=time.perf_counter()
                     key,q=item[level]
                     candidates=[x for x in pools[level][(cohort,key)] if x[2]!=q[2]]
                     baseline=None
@@ -206,6 +217,8 @@ def main():
                         if tol==0:baseline=s
                         elif baseline["n"]>=5 and s["n"]>=5:
                             tvs[name].append(tv(baseline["actions"],s["actions"]))
+                    timings.append((time.perf_counter()-tick)*1000)
+                timings.sort()
                 level_result={}
                 for name,z in stats.items():
                     n=z["nonempty"]
@@ -215,6 +228,7 @@ def main():
                         "action_frequency_tv_vs_exact":{"n":len(ts),"mean":sum(ts)/len(ts) if ts else None,
                             "p90":ts[math.ceil(.9*len(ts))-1] if ts else None}}
                 out["levels"][level]=level_result
+                out.setdefault("lookup_ms",{})[level]={"p50":timings[math.ceil(.5*len(timings))-1],"p95":timings[math.ceil(.95*len(timings))-1],"note":"CI in-memory lookup plus all five tolerance summaries; not phone benchmark."}
             results[cohort+":"+street]=out
         report["results"]=results
         need(len(results)==8,"missing street/cohort")
