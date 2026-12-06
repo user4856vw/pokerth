@@ -1,0 +1,55 @@
+name: HIST-P1-001 Compact Reference Store
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P1-001.launch']
+permissions:
+  contents: read
+concurrency:
+  group: hist-p1-001
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P1-001 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4a505457fe4ccd4caf5a63156737be7cd5881c43
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Compile and run compact-format preflight
+        run: |
+          python -m py_compile scripts/build_pluribus_compact.py
+          PYTHONPATH=scripts python -c 'from build_pluribus_compact import selftest; selftest()'
+      - name: Regenerate validated corpus with independent pre-action legal masks
+        env:
+          HIST_CAPTURE_LEGAL: '1'
+        run: python scripts/audit_pluribus_full.py
+      - name: Build compact database and verify lookup parity
+        run: python scripts/build_pluribus_compact.py
+      - name: Save diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-compact-report
+          path: |
+            pluribus-full-report.json
+            pluribus-compact-report.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Save verified compact research database
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluribus-compact-v1
+          path: pluribus-compact-v1.sqlite
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1
