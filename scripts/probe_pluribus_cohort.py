@@ -132,42 +132,40 @@ def main():
             for k in keys:
                 if len(selected)==100: break
                 selected.append(pools[k].pop())
-        # Individual REST offsets from first shard; validate source path for every row.
-        # Use 5s request timeout via inherited helper's normal 15s max; workflow is bounded.
-        # Fetch contiguous windows of up to 100 rows only when selected offsets fit.
-        selected.sort()
-        groups=[]
-        for i,path in selected:
-            if not groups or i-groups[-1][0][0]>=10: groups.append([])
-            groups[-1].append((i,path))
+        # Read selected rows from the same Parquet shard, avoiding REST rate limits.
+        wanted=dict(selected)
         totals=collections.Counter()
         signatures=set()
         sample_rows=[]
         examples=[]
-        for group in groups:
-            start=group[0][0];length=group[-1][0]-start+1
-            try:
-                rows=remote.api("rows",config="default",split="train",offset=start,length=length)["rows"]
-                indexed={x["row_idx"]:x["row"] for x in rows}
-                for i,path in group:
-                    row=indexed.get(i)
-                    if row is None or row.get("source_file")!=path:
-                        report["errors"].append({"path":path,"error":"offset/path mismatch"});continue
-                    record={"path":path}
-                    sample_rows.append(row)
-                    try:
-                        sig=hashlib.sha256(json.dumps([row.get(k) for k in ("players","starting_stacks","actions")],sort_keys=True).encode()).hexdigest()
-                        record["duplicate_signature"]=sig in signatures;signatures.add(sig)
-                        decisions,n_hole=snapshots(row)
-                        record["dealt_seats"]=n_hole;record["decisions"]=len(decisions)
-                        for d in decisions:
-                            totals[d["cohort"]+":"+d["street"]+":all"]+=1
-                            totals[d["cohort"]+":"+d["street"]+":known"]+=bool(d["hole"])
-                        if len(examples)<4: examples.append({"path":path,"snapshot":decisions[0]})
-                        record["status"]="ledger_pass"
-                    except Exception as e: record.update(status="unsupported_or_invalid",error=str(e))
-                    report["sample"].append(record)
-            except Exception as e: report["errors"].append({"offset":start,"error":str(e)})
+        with remote.RemoteFile(f["url"],f["size"]) as rf:
+            p=pq.ParquetFile(rf,pre_buffer=False)
+            offset=0
+            for rg in range(p.num_row_groups):
+                n=p.metadata.row_group(rg).num_rows
+                indices=[i for i in wanted if offset<=i<offset+n]
+                if indices:
+                    table=p.read_row_group(rg,columns=FIELDS,use_threads=False)
+                    rows=table.take([i-offset for i in indices]).to_pylist()
+                    for i,row in zip(indices,rows):
+                        path=wanted[i]
+                        if row.get("source_file")!=path:
+                            report["errors"].append({"path":path,"error":"offset/path mismatch"});continue
+                        record={"path":path}
+                        sample_rows.append(row)
+                        try:
+                            sig=hashlib.sha256(json.dumps([row.get(k) for k in ("players","starting_stacks","actions")],sort_keys=True).encode()).hexdigest()
+                            record["duplicate_signature"]=sig in signatures;signatures.add(sig)
+                            decisions,n_hole=snapshots(row)
+                            record["dealt_seats"]=n_hole;record["decisions"]=len(decisions)
+                            for d in decisions:
+                                totals[d["cohort"]+":"+d["street"]+":all"]+=1
+                                totals[d["cohort"]+":"+d["street"]+":known"]+=bool(d["hole"])
+                            if len(examples)<4: examples.append({"path":path,"snapshot":decisions[0]})
+                            record["status"]="ledger_pass"
+                        except Exception as e: record.update(status="unsupported_or_invalid",error=str(e))
+                        report["sample"].append(record)
+                offset+=n
         report["decision_counts"]=dict(totals)
         report["snapshot_examples"]=examples
         # Compare ten randomly selected retrieved hands to exact pinned upstream files.
@@ -177,7 +175,10 @@ def main():
             entry={"path":path,"url":url}
             try:
                 raw=tomllib.loads(remote.fetch(url).decode())
-                entry["mismatched_fields"]=[k for k in FIELDS if k!="source_file" and raw.get(k)!=row.get(k)]
+                entry["mismatched_fields"]=[k for k in FIELDS if k not in ("source_file","hand") and raw.get(k)!=row.get(k)]
+                entry["hand_raw"]=raw.get("hand")
+                entry["hand_converted"]=row.get("hand")
+                entry["hand_normalized_equal"]=str(raw.get("hand"))==str(row.get("hand"))
             except Exception as e: entry["error"]=str(e)
             report["comparisons"].append(entry)
     except Exception as e: report["errors"].append({"fatal":str(e)})
