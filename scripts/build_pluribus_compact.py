@@ -14,7 +14,7 @@ from audit_pluribus_full import DB, need, REVISION, POSITIONS
 from probe_pluribus_cohort import UPSTREAM
 from audit_pluribus_prediction import action_class
 from audit_pluribus_matching import base_session
-from audit_pluribus_backoff import Row, keys_for, train, predictions, STAGES
+from audit_pluribus_backoff import Row, keys_for, train, predictions, choose, STAGES
 from audit_pluribus_calibration import alternative, transform, mix, uniform
 from audit_pluribus_evidence import build_bits, candidates, GRID, names_for
 
@@ -244,7 +244,7 @@ def main():
         meta={"schema":SCHEMA,"dataset_revision":REVISION,"upstream_revision":UPSTREAM,"upstream_repository":"uoftcprg/phh-dataset",
               "key_encoding":"ascii JSON arrays, compact separators; exact BLOB equality","posting_encoding":"zlib level 6 of positive delta unsigned LEB128, initial previous=-1, zero-based partition ordinals",
               "node_names":NAMES,"actions":ACTIONS,"classes":["fold","passive","aggressive"],"query_fields":FIELDS,"opponent_fields":OPP_FIELDS,
-              "scope":"6-max 100BB no-ante cash, exactly one Pluribus","profiles_status":"engineering fixtures only"}
+              "scope":"6-max 100BB no-ante cash, exactly one Pluribus","profiles_status":"engineering fixtures only","profiles":PROFILES}
         db.executemany("INSERT INTO meta VALUES (?,?)",[(k,json.dumps(v,separators=(",",":"))) for k,v in meta.items()])
         paths=src.execute("SELECT DISTINCT source_path,session FROM decisions ORDER BY source_path").fetchall()
         need(len(paths)==10000,"source hand count")
@@ -278,6 +278,12 @@ def main():
                 db.execute("INSERT INTO node VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",(pid,NAMES.index(name),key,*nt,blob))
                 posting_bytes+=len(blob);key_total+=len(key);memberships+=len(ids)
             db.commit()
+            persisted=db.execute("SELECT h.source_path,d.action_index,a.pseudonym,d.action,d.amount_bb FROM decision d JOIN hand h ON h.id=d.hand_id JOIN actor a ON a.id=d.actor_id WHERE d.partition_id=? ORDER BY d.ordinal",(pid,))
+            checked=0
+            for i,(p,ix,actor,a,amt) in enumerate(persisted):
+                need(p+"#"+str(ix)==rows[i].id and actor==rows[i].actor and a==provs[i][5] and amt==provs[i][6],"complete provenance roundtrip")
+                checked+=1
+            need(checked==n,"incomplete provenance roundtrip")
             # Verify all stored node memberships against separately generated research bitsets.
             verified=0
             for name,key,*nt,blob in db.execute("SELECT name,key,fold_n,passive_n,aggressive_n,hands,sessions,actors,max_session_n,max_actor_n,eligible,postings FROM node WHERE partition_id=?",(pid,)):
@@ -292,6 +298,7 @@ def main():
             need(verified==len(tab),"incomplete node verification")
             lookup=Lookup(db,pid,n);rng=random.Random(SEED+pid)
             sample=rng.sample(range(n),min(100,n));timings=[];full_times=[];comparisons=0;provenance_checks=0
+            profile_checks=0
             for i in sample:
                 r=rows[i];state=states[i]
                 tick=time.perf_counter();keys=canonical_state(state);found=lookup.load(keys);p=raw_lookup(found,r.mask)
@@ -304,6 +311,23 @@ def main():
                     actual=raw_lookup(found,r.mask,prior);exp=alternative(tab,r,prior)
                     close(actual[1],exp[0]);comparisons+=1
                     for (a,_),b in zip(actual[2],exp[1]):close(a,b);comparisons+=1
+                profile=PROFILES.get(cohort+":"+street)
+                if profile:
+                    policy,method,e=profile
+                    actual_level=select_level(p[2],policy)
+                    expected_level,expected_p=choose(expected[1],expected[2],policy)
+                    need(actual_level==expected_level,"fixture backoff parity")
+                    if actual_level!="abstain":
+                        j=STAGES.index(actual_level)
+                        if method=="p008":
+                            q=mix(p[2][j][0],r.mask,e);qref=mix(expected_p,r.mask,e)
+                        else:
+                            idx=GRID.index((method,20,e))
+                            q=all_estimators(lookup,found,r.mask,actual_level)[idx]
+                            qref=candidates(bits,classes,r,actual_level)[0][idx]
+                        close(q,qref)
+                        need(abs(sum(q)-1)<1e-8 and all((v>0)==m for v,m in zip(q,r.mask)) and min(v for v,m in zip(q,r.mask) if m)>=.001-1e-12,"fixture legal mask/floor")
+                    profile_checks+=1
                 # Every available terminal stage, even if not selected by fixture.
                 for level in STAGES:
                     if level not in found:continue
@@ -320,7 +344,7 @@ def main():
                 return {"p50":v[math.ceil(.5*len(v))-1],"p95":v[math.ceil(.95*len(v))-1]} if v else {}
             report["partitions"][cohort+":"+street]={"decisions":n,"nodes":verified,"memberships":memberships,
                 "posting_payload_bytes":posting_bytes,"key_payload_bytes":key_total,"queries":len(sample),
-                "probability_vectors_checked":comparisons,"provenance_examples_checked":provenance_checks,
+                "probability_vectors_checked":comparisons,"provenance_examples_checked":provenance_checks,"all_provenance_rows_checked":checked,"fixture_policy_checks":profile_checks,
                 "python_key_and_index_lookup_ms":latency(timings),"python_all_nine_estimators_ms":latency(full_times),
                 "seconds":time.monotonic()-t}
             print("Finished "+cohort+":"+street,flush=True)
