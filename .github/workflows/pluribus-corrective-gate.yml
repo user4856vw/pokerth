@@ -1,0 +1,159 @@
+name: HIST-CORRECTIVE-001 Release 12 Live Reference Gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-CORRECTIVE-001.launch']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hist-corrective-001
+  cancel-in-progress: false
+jobs:
+  gate:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-CORRECTIVE-001 once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 158d17c9bd9ec647f7e2b82509a8bd74bfecfe8b
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify Release 12 baseline and functional preservation
+        run: |
+          python3 scripts/audit_historical_integration_baseline.py
+          bash -n build_android_qml.sh
+      - name: Unit-test review classifier and training statistics
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_review.cpp -o /tmp/kibitzer-review-test
+          /tmp/kibitzer-review-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_autoplay.cpp -o /tmp/kibitzer-autoplay-test
+          /tmp/kibitzer-autoplay-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_training_stats.cpp -o /tmp/kibitzer-stats-test
+          /tmp/kibitzer-stats-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/engine/local_engine \
+            tests/kibitzer/test_ranges.cpp \
+            src/engine/local_engine/holecardsrange.cpp -o /tmp/kibitzer-ranges-test
+          /tmp/kibitzer-ranges-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_aggression.cpp -o /tmp/kibitzer-aggression-test
+          /tmp/kibitzer-aggression-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_tournament_stats.cpp -o /tmp/kibitzer-tournament-test
+          /tmp/kibitzer-tournament-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_betsizing.cpp \
+            src/engine/local_engine/holecardsrange.cpp \
+            -o /tmp/kibitzer-betsizing-test
+          /tmp/kibitzer-betsizing-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_mc_config.cpp -o /tmp/kibitzer-mc-config-test
+          /tmp/kibitzer-mc-config-test
+      - name: Gate APK on preflop policy and P0/V7 incident regressions
+        run: |
+          set -eu
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp tests/kibitzer/test_preflop_policy.cpp -o /tmp/kibitzer-preflop
+          /tmp/kibitzer-preflop
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_strategy_p0.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-p0-v7
+          /tmp/kibitzer-p0-v7
+      - name: Compile and run V8 empirical model and pot-tier regressions
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_empirical_v8.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v8
+          /tmp/kibitzer-v8
+      - name: Compile and run V9 response EV and simulation regressions
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_response_v9.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v9
+          /tmp/kibitzer-v9
+      - name: V10 consistency regressions and proactive audit tests
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_consistency_v10.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v10
+          /tmp/kibitzer-v10
+          python3 -m unittest discover -s tests/kibitzer -p test_proactive_audit.py -v
+      - name: V11 experimental BB defence regressions
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_bb_defense_v11.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v11
+          /tmp/kibitzer-v11
+      - name: V11.5 expensive fourbet scope regressions
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_fourbet_v115.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v115
+          /tmp/kibitzer-v115
+      - uses: actions/checkout@v4
+        with:
+          ref: 833203ff6df478108644c5d04614d29ffd016dc9
+          path: .research
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned research dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Reconstruct validated corpus once
+        working-directory: .research
+        env:
+          HIST_CAPTURE_LEGAL: '1'
+        run: python scripts/audit_pluribus_full.py
+      - name: Build full observation index and source-derived QA
+        working-directory: .research
+        run: PYTHONPATH=scripts python ../scripts/build_live_historical_observations.py ../data/historical
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qt6-base-dev nlohmann-json3-dev libsqlite3-dev zlib1g-dev
+      - name: Compile real live-query adapter and core
+        run: |
+          cmake -S tests/kibitzer/historical_live -B /tmp/historical-live -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/historical-live -j2
+      - name: Run source parity and live context tests
+        run: ctest --test-dir /tmp/historical-live --output-on-failure -V
+      - name: Retain diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-corrective-report
+          path: data/historical/live-observation-report.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retain verified full index and QA vectors
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-live-verified
+          path: data/historical/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1
