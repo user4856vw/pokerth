@@ -97,3 +97,24 @@ with suitable real observations where the six-max source cannot support
 useful comparisons. The currently committed GUI changes improve disclosure,
 not statistical coverage; the six-seat guard remains until the matching
 contract is justified. No APK launch for these UI changes alone.
+
+### Explicit user consent and on-demand lookup
+
+- The first deliberate HISTORY tap presents a concise limitations notice with
+  Retain / Disable. Closing without choosing leaves the preference undecided.
+- The choice is persisted locally in QSettings (separate from training-history
+  archives). Disable hides the HISTORY control; the MC / preferences panel
+  allows either choice to be changed. The warning is not automatically repeated
+  when a retained reference is opened.
+- Even when retained, historical evidence is queried only after a deliberate
+  request, never inside ordinary advice, AUTO or background refresh. The
+  invokable uses the actual hero and board state, checks consent at the C++
+  boundary and validates decision identity before and after retrieval.
+- If the decision changes while the consent dialog is open, persist the
+  choice but do not query or open a reference for a different decision.
+- Acceptance: cold start undecided, dismiss, retain, restart, disable, restart,
+  re-enable through preferences; verify no database lookup when disabled or
+  during AUTO, no repeated notice and no stale examples on context changes.
+  The static gate permits only the explicitly enumerated preference API
+  additions to the otherwise protected header; AUTO and context guards stay
+  protected. UI runtime and persistence acceptance remain to be executed.
