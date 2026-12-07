@@ -32,6 +32,9 @@
 #   VERSION_NAME      versionName                         (default: from src/game_defs.h)
 #   VERSION_CODE      versionCode, must grow per upload   (default 31)
 #   BUILD_TYPE        Release | Debug                     (default Release)
+#   BUILD_JOBS        Maximum native compile jobs         (default nproc)
+#   BUILD_CCACHE      1 enables compiler object cache     (default 0)
+#   BUILD_NATIVE_ONLY 1 stops after successful native compilation (default 0)
 #   UNIVERSAL_APK     1 = also build a universal APK      (default 0)
 #   DEBUG_SYMBOL_LEVEL FULL | SYMBOL_TABLE | NONE: native
 #                     symbols filed in the bundle for Play
@@ -97,6 +100,16 @@ ANDROID_BUILD_TOOLS_VERSION="${ANDROID_BUILD_TOOLS_VERSION:-${ANDROID_API_LEVEL}
 ANDROID_ABIS="${ANDROID_ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
 
 BUILD_TYPE="${BUILD_TYPE:-Release}"
+BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
+BUILD_CCACHE="${BUILD_CCACHE:-0}"
+BUILD_NATIVE_ONLY="${BUILD_NATIVE_ONLY:-0}"
+[[ "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid BUILD_JOBS" >&2; exit 1; }
+case "$BUILD_CCACHE:$BUILD_NATIVE_ONLY" in 0:0|0:1|1:0|1:1) ;; *) echo "Invalid build phase flags" >&2; exit 1 ;; esac
+COMPILER_CACHE_ARGS=()
+if [ "$BUILD_CCACHE" = 1 ]; then
+  command -v ccache >/dev/null || { echo "ccache requested but unavailable" >&2; exit 1; }
+  COMPILER_CACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+fi
 POKERTH_HISTORICAL_STUDY="${POKERTH_HISTORICAL_STUDY:-OFF}"
 case "$POKERTH_HISTORICAL_STUDY" in ON|OFF) ;; *) echo "Invalid historical study option" >&2; exit 1 ;; esac
 UNIVERSAL_APK="${UNIVERSAL_APK:-0}"
@@ -438,6 +451,7 @@ for ABI in "${ABI_LIST[@]}"; do
   # ANDROID_PLATFORM is pinned to minSdk (not to compileSdk): the native code
   # must only bind symbols that exist on the oldest device we ship to.
   "$QT_HOST_PATH/bin/qt-cmake" -S "$SCRIPT_DIR" -B "$BUILD_DIR" -G Ninja \
+    "${COMPILER_CACHE_ARGS[@]}" \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
     -DPOKERTH_HISTORICAL_STUDY="$POKERTH_HISTORICAL_STUDY" \
     -DCMAKE_TOOLCHAIN_FILE="$VCPKG_DIR/scripts/buildsystems/vcpkg.cmake" \
@@ -456,8 +470,13 @@ for ABI in "${ABI_LIST[@]}"; do
     -DQT_ANDROID_SDK_BUILD_TOOLS_REVISION="$ANDROID_BUILD_TOOLS_VERSION"
 
   log "Building $BUILD_TARGET for $ABI ($BUILD_TYPE)…"
-  cmake --build "$BUILD_DIR" --target "$BUILD_TARGET" -j"$(nproc)"
+  cmake --build "$BUILD_DIR" --target "$BUILD_TARGET" -j"$BUILD_JOBS"
 done
+if [ "$BUILD_CCACHE" = 1 ]; then ccache --show-stats; fi
+if [ "$BUILD_NATIVE_ONLY" = 1 ]; then
+  log "Native build complete; packaging deliberately deferred to next CI step."
+  exit 0
+fi
 
 ########################################
 # 6. AndroidManifest.xml and launcher icons
