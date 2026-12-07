@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cb333e8a2ad3b9fe058e7cb3b7e893a69d0a0ad4
+          ref: e21a1621ae30f0758007e9e7c03c1efd7d23a444
           fetch-depth: 0
           persist-credentials: false
       - name: Verify Release 12 baseline and functional preservation
@@ -128,6 +128,7 @@ jobs:
           HIST_CAPTURE_LEGAL: '1'
         run: python scripts/audit_pluribus_full.py
       - name: Build full observation index and source-derived QA
+        id: index
         working-directory: .research
         run: PYTHONPATH=scripts python ../scripts/build_live_historical_observations.py ../data/historical
       - name: Install host dependencies
@@ -148,6 +149,19 @@ jobs:
           path: data/historical/live-observation-report.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Retain unverified index and test vectors for diagnosis on gate failure
+        if: failure() && steps.index.conclusion == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-live-UNVERIFIED-diagnostics
+          path: |
+            data/historical/pluribus-live-observations.sqlite
+            data/historical/live-observation-report.json
+            data/historical/live-observation-golden.jsonl
+            data/historical/live-snapshot-golden.jsonl
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 1
       - name: Retain verified index and report ONLY
         if: success()
         uses: actions/upload-artifact@v4
@@ -178,12 +192,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: cb333e8a2ad3b9fe058e7cb3b7e893a69d0a0ad4
+          ref: e21a1621ae30f0758007e9e7c03c1efd7d23a444
           fetch-depth: 0
           persist-credentials: false
       - name: Verify pinned Release 12 revision before Android setup
         run: |
-          test "$(git rev-parse HEAD)" = "cb333e8a2ad3b9fe058e7cb3b7e893a69d0a0ad4"
+          test "$(git rev-parse HEAD)" = "e21a1621ae30f0758007e9e7c03c1efd7d23a444"
           python3 scripts/audit_historical_integration_baseline.py
           bash -n build_android_qml.sh
       - uses: actions/download-artifact@v4
