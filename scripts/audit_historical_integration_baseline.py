@@ -54,13 +54,21 @@ need("historicalLiveObservations(input)" in read(cpp) and "input.actions=journal
 # Explicitly approved change: no historical query in advice or AUTO.
 need('out["historical"]' not in read(cpp),"eager historical query restored")
 request=segment(read(cpp),"QVariantMap GameHandler::kibitzerRequestHistoricalReference(","bool GameHandler::kibitzerSetPreflopConfig(")
-need(request.index("m_kibitzerHistoryPreference!=1")<request.index("kibitzerHistoricalEvidence("),"lookup before consent")
+need(request.index("HistoricalPreference::permitsLookup(m_kibitzerHistoryPreference)")<request.index("kibitzerHistoricalEvidence("),"lookup before consent")
 need(request.count("kibitzerLiveContext()")>=2,"missing request context guards")
 need(read(cpp).count("kibitzerHistoricalEvidence(")==2,"unexpected historical caller")
-need('historicalReferencePreferenceV1' in read(cpp) and 'settings.sync()' in read(cpp),"missing preference persistence")
+pref=read("src/gui/qt6-qml/cpp/historical/preference.h")
+need('historicalReferencePreferenceV1' in pref and 'settings.sync()' in pref and
+     'HistoricalPreference::read(settings)' in read(cpp) and
+     'HistoricalPreference::save(settings,requested)' in read(cpp),"missing preference persistence")
 need('kibitzerRequestHistoricalReference(context)' in read(qml) and 'visible: kb.historyPreference!==2' in read(qml),"missing on-demand or disabled UI guard")
 need('historyPopup.evidence=result' in read(qml) and 'evidence=({})' in read(qml),"missing explicit result lifecycle")
 need("executedJournalValid" in read(cpp) and "kibitzerLiveContext()!=context" in read(cpp),"staleness gate missing")
 need("historyPopup.evidence.current_state" in read(qml) and "readonly property var examples: evidence.examples" in read(qml),"GUI not live-result driven")
 need("pluribus-live-observations.sqlite" in read("src/gui/qt6-qml/CMakeLists.txt"),"full index missing")
+# Protect the existing educational engine and popup implementation against
+# accidental removal. Direct OUTS must use the existing on-demand function.
+need(segment(read(cpp),"QVariantMap GameHandler::kibitzerExplainDraw(","QString GameHandler::kibitzerLiveContext()")==
+     segment(base(cpp),"QVariantMap GameHandler::kibitzerExplainDraw(","QString GameHandler::kibitzerLiveContext()"),"draw calculation regression")
+need("id: directOuts" in read(qml) and "onClicked: kb.openOuts()" in read(qml),"direct OUTS missing")
 print("Baseline gate passed: "+BASE+"; "+str(len(changed))+" allowed changed files; AUTO page/API/implementation byte-identical; obsolete UI/runtime retired.")
