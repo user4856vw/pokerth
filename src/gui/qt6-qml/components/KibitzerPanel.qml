@@ -215,7 +215,7 @@ Rectangle {
             + "\n\nThis MODEL CROSS-CHECK never consults professional players "
             + "or historical hands. Its checks reuse correlated models, "
             + "not independent votes or a GTO solution. "
-            + "Use HISTORICAL PRO HANDS for separately sourced real actions. "
+            + "Use CASH ANALOGUES for separately sourced real actions. "
             + "Tap the equity and BET EV rows to inspect the model calculations."
         return body
     }
@@ -226,13 +226,13 @@ Rectangle {
                        kb.councilExplanation(a.council))
     }
     function historicalHeadline() {
-        var h = kb.advice.historical || {}
-        if (!kb.myTurnNow) return "PRO HANDS · inspect during a decision"
-        if (h.status === "analogues")
-            return "PRO HANDS · " + h.closeCount + " structural analogues ⓘ"
-        if (h.status === "no-close-match")
-            return "PRO HANDS · no close match ⓘ"
-        return "PRO HANDS · " + (h.message || "unavailable") + " ⓘ"
+        var a = currentAdvice()
+        if (!a || !kb.myTurnNow) return "CASH ANALOGUES · awaiting current decision"
+        var h = a.historical || {}
+        if (h.status === "cash_analogue")
+            return "CASH ANALOGUES · " + h.direct_hands + " matching historical hands ⓘ"
+        if (h.status === "insufficient_evidence") return "CASH ANALOGUES · insufficient evidence ⓘ"
+        return "CASH ANALOGUES · unavailable ⓘ"
     }
     function describeRangeScenario() {
         var a = currentAdvice()
@@ -782,7 +782,7 @@ Rectangle {
                     width: parent.width-8
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
-                    text: "HISTORICAL PRO HANDS ⓘ"
+                    text: "CASH ANALOGUES ⓘ"
                     color: "#b9f0d1"
                     font.pixelSize: 11; font.bold: true
                 }
@@ -969,7 +969,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true
-                    text: "HISTORICAL PRO DECISIONS"
+                    text: "CURRENT DECISION · CASH ANALOGUES"
                     color: "#f0d891"
                     font.bold: true; font.pixelSize: 15
                     wrapMode: Text.WordWrap
@@ -991,87 +991,72 @@ Rectangle {
                         text: kb.historicalHeadline()
                     }
                     Text {
-                        width: parent.width
-                        color: "#d8e5f5"
-                        font.pixelSize: 12; wrapMode: Text.WordWrap
+                        width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
+                        wrapMode: Text.WordWrap
                         text: {
-                            var h = kb.advice.historical || {}
-                            if (!kb.myTurnNow)
-                                return "Historical lookup is available during your turn. "
-                                    + "After playing, its match/no-match result is recorded "
-                                    + "for the 30-day pilot under PROGRESS."
-                            return h.message || "No recorded historical hand is available."
+                            var a = kb.currentAdvice()
+                            if (!a || !kb.myTurnNow) return "Waiting for a current decision."
+                            var h = a.historical || {}
+                            return "Your current cards: " + a.hero + "\n" +
+                                (h.message || "Historical reference unavailable.")
                         }
                     }
                     Text {
-                        width: parent.width
-                        color: "#a9c1da"
-                        font.pixelSize: 11; wrapMode: Text.WordWrap
-                        text: "PILOT CORPUS: 11 no-limit hold'em hands, 88 actual "
-                            + "decisions from the 2023 WSOP $50,000 Poker Players "
-                            + "Championship final table. Every example links to the "
-                            + "published PHH transcript. Other game variants are excluded."
+                        width: parent.width; color: "#a9c1da"; font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        text: {
+                            var a = kb.currentAdvice()
+                            var h = a && a.historical || {}
+                            var d = h.state
+                            if (!d) return ""
+                            return d.street + " · " + d.position + " · board " +
+                                ((d.board || []).join(" ") || "—") +
+                                "\nPot " + Number(d.pot_committed_bb).toFixed(2) + " BB · call " +
+                                Number(d.call_bb).toFixed(2) + " BB · stack " +
+                                Number(d.behind_bb).toFixed(2) + " BB · active players " + d.active_count
+                        }
+                    }
+                    Text {
+                        width: parent.width; color: "#b9f0d1"; font.pixelSize: 13
+                        wrapMode: Text.WordWrap
+                        text: {
+                            var a = kb.currentAdvice()
+                            var h = a && a.historical || {}
+                            if (h.status !== "cash_analogue") return ""
+                            var c = h.direct_action_counts
+                            var detail = h.level === "exact_line"
+                                ? "Position, opponents' positions, betting-line shape, fine card features, pot-odds and SPR buckets."
+                                : h.level === "combined1"
+                                ? "Fine card features, public position/pressure, action summaries, odds and SPR buckets."
+                                : "Coarse card features, public position, active-player bucket, preflop aggression and current aggression."
+                            return "Observed counts in the matching context (NOT recommendations)\n"
+                                + "Fold " + c[0] + " · check/call " + c[1] + " · bet/raise " + c[2]
+                                + "\n" + h.direct_hands + " distinct hands · " + h.direct_decisions + " decisions"
+                                + "\n" + h.direct_sessions + " session groups · " + h.direct_actors + " pseudonyms"
+                                + "\nMatch: " + detail
+                                + "\nExact suits, betting amounts, all opponent tendencies and tournament ICM are not matched."
+                        }
                     }
                     Repeater {
-                        model: kb.myTurnNow && kb.advice.historical
-                               ? (kb.advice.historical.matches || []) : []
-                        delegate: Column {
+                        model: {
+                            var a = kb.currentAdvice()
+                            var h = a && a.historical || {}
+                            return h.status === "cash_analogue" ? h.examples : []
+                        }
+                        delegate: Text {
                             required property var modelData
-                            width: parent.width
-                            spacing: 6
-                            Text {
-                                width: parent.width
-                                color: modelData.close ? "#b9f0d1" : "#e4c496"
-                                font.bold: true
-                                font.pixelSize: 13
-                                wrapMode: Text.WordWrap
-                                text: modelData.player + " · " + modelData.action
-                                    + " · structural score "
-                                    + Number(modelData.similarity).toFixed(1) + "/100"
-                                    + (modelData.close ? " [structural analogue]"
-                                                       : " [context ONLY]")
-                            }
-                            Text {
-                                width: parent.width
-                                color: "#e2ebf8"; font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                                text: "WSOP hand #" + modelData.hand
-                                    + " · " + modelData.street + " · " + modelData.position
-                                    + " · " + modelData.hole
-                                    + (modelData.board ? " on " + modelData.board : "")
-                                    + " · live in hand: " + modelData.playersInHand
-                                    + "\nStack: " + modelData.stackBB + " BB"
-                                    + " · pot: " + modelData.potBB + " BB"
-                                    + " · facing: " + modelData.toCallBB + " BB"
-                                    + " · amount committed now: " + modelData.amountBB + " BB."
-                            }
-                            Text {
-                                width: parent.width
-                                color: "#aebfd7"; font.pixelSize: 11
-                                wrapMode: Text.WordWrap
-                                text: modelData.comparison
-                                    + ". Source transcript is independent evidence of "
-                                    + "WHAT happened, not proof it was correct."
-                            }
-                            TrainerButton {
-                                width: parent.width
-                                text: "OPEN VERIFIED SOURCE · WSOP #" + modelData.hand
-                                onClicked: Qt.openUrlExternally(modelData.sourceUrl)
-                            }
-                            Rectangle { width: parent.width; height: 1; color: "#556781" }
+                            width: parent.width; color: "#a9c1da"; font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                            text: modelData.decision_id + " · observed " + modelData.action
                         }
                     }
                     Text {
-                        width: parent.width
-                        color: "#aebfd7"; font.pixelSize: 11
+                        width: parent.width; color: "#aebfd7"; font.pixelSize: 11
                         wrapMode: Text.WordWrap
-                        text: "Similarity uses public hole-card class, street, position, "
-                            + "stack, pot pressure, opponents and board texture; "
-                            + "it omits complete betting history, villain reads, "
-                            + "ICM and payout pressure. Even 100/100 here is "
-                            + "NOT an optimal-play score. A selection-biased "
-                            + "11-hand corpus cannot support pro-strategy frequencies. "
-                            + "The historical action is observed, not recommended."
+                        text: "Source: 10,000 six-handed 100-BB cash hands against Pluribus; "
+                            + "76,187 human decisions indexed. Tournament transfer has not been validated. "
+                            + "No cash-model action probabilities are shown as tournament advice. "
+                            + "The reference is recomputed from your actual public decision, not a random recorded case."
                     }
                 }
             }
@@ -1997,42 +1982,6 @@ Rectangle {
                         text: "Decision-based training rates use hands with recorded actions. "
                               + "BB/100 uses all settled hands, including blind-only walks. "
                               + "Each rate shows its own denominator."
-                    }
-                    Rectangle { width: parent.width; height: 1; color: "#556781" }
-                    Text {
-                        width: parent.width
-                        color: "#f0d891"; font.bold: true
-                        font.pixelSize: 13
-                        text: "30-DAY HISTORICAL HAND PILOT"
-                    }
-                    Text {
-                        width: parent.width; color: "#e1ebf7"
-                        font.pixelSize: 12; wrapMode: Text.WordWrap
-                        text: {
-                            var p = kb.progress.historicalPilot || {}
-                            return "Your decisions checked: " + (p.decisionsChecked || 0)
-                                + "\nClose structural examples: " + (p.structuralMatches || 0)
-                                + " · no close match: " + (p.noCloseMatch || 0)
-                                + "\nDistinct historical examples actually matched: "
-                                + (p.distinctHistoricalExamples || 0)
-                                + "\nSame observed action: "
-                                + (p.sameObservedAction || 0) + "/"
-                                + (p.comparableActionPairs || 0)
-                                + " (descriptive, NOT a correctness score)."
-                        }
-                    }
-                    Text {
-                        width: parent.width; color: "#aebfd7"
-                        font.pixelSize: 11; wrapMode: Text.WordWrap
-                        text: {
-                            var p = kb.progress.historicalPilot || {}
-                            return "Rolling last " + (p.periodDays || 30) + " days"
-                                + (p.firstRecordedAt ? " · first sampled decision: "
-                                  + p.firstRecordedAt : " · no sampled decisions yet")
-                                + ". Corpus: 11 source-verified WSOP no-limit hands, "
-                                + "88 decisions. The trial tracks coverage, not predictive skill. "
-                                + "No data are uploaded."
-                        }
                     }
                     Rectangle { width: parent.width; height: 1; color: "#556781" }
                     Text {
