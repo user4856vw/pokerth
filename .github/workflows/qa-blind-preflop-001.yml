@@ -14,11 +14,12 @@ jobs:
       - name: Compile and execute unchanged headless policy
         shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           cat >/tmp/quiz.cpp <<'CPP'
-          #define main existing_benchmark_main
-          #include "benchmark_v117.cpp"
-          #undef main
+          #define KIBITZER_FACTORIAL_AB
+          #define KIBITZER_V117
+          #define KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
+          #include "benchmark_v116_preflop_frequency_discovery.cpp"
           const char* actionName(Action a){
               switch(a){case Action::Fold:return "FOLD";case Action::Call:return "CALL";case Action::Raise:return "RAISE";case Action::Check:return "CHECK";default:return "OTHER";}
           }
