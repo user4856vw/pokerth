@@ -785,7 +785,7 @@ Rectangle {
             height: 25
             spacing: 6
             Rectangle {
-                width: (parent.width-6)/2
+                width: (parent.width-(directOuts.visible?12:6))/(directOuts.visible?3:2)
                 height: 24
                 radius: 5
                 color: "#293d54"
@@ -803,7 +803,7 @@ Rectangle {
                 MouseArea { anchors.fill: parent; onClicked: mcPopup.open() }
             }
             Rectangle {
-                width: (parent.width-6)/2
+                width: (parent.width-(directOuts.visible?12:6))/(directOuts.visible?3:2)
                 height: 24
                 radius: 5
                 color: "#293d54"
@@ -813,11 +813,32 @@ Rectangle {
                     width: parent.width-8
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
-                    text: "HISTORICAL REFERENCE ⓘ"
+                    text: qsTr("HISTORY ⓘ")
                     color: "#b9f0d1"
                     font.pixelSize: 11; font.bold: true
                 }
                 MouseArea { anchors.fill: parent; onClicked: { if (kb.currentAdvice()) historyPopup.open() } }
+            }
+            Rectangle {
+                id: directOuts
+                width: (parent.width-12)/3
+                height: 24
+                radius: 5
+                color: "#293d54"
+                border.color: "#91a7c9"
+                visible: !kb.reviewMode && kb.myTurnNow && !kb.advicePending
+                    && kb.advice.status === "ready"
+                    && (kb.advice.boardCodes || []).length >= 3
+                    && kb.advice.boardCodes.length < 5
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width-8
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    text: qsTr("OUTS ⓘ")
+                    color: "#b9f0d1"; font.pixelSize: 11; font.bold: true
+                }
+                MouseArea { anchors.fill: parent; onClicked: kb.openOuts() }
             }
         }
         Rectangle {
@@ -891,16 +912,6 @@ Rectangle {
                     : "Edit ranges to retry"
                 MouseArea { anchors.fill: parent; onClicked: kb.describeRangeScenario() }
             }
-        }
-        TrainerButton {
-            id: directOuts
-            width: parent.width
-            visible: !kb.reviewMode && kb.myTurnNow && !kb.advicePending
-                && kb.advice.status === "ready"
-                && (kb.advice.boardCodes || []).length >= 3
-                && kb.advice.boardCodes.length < 5
-            text: qsTr("OUTS / NEXT CARD")
-            onClicked: kb.openOuts()
         }
         Text {
             visible: !kb.reviewMode && kb.advice.status === "ready"
