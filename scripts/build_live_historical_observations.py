@@ -78,7 +78,7 @@ with (out/"live-observation-golden.jsonl").open("w") as gold:
                 if comparable(d,other):
                     matches.append(id)
                     if ex==e:strict.append(id)
-            gold.write(json.dumps({"state":d,"exclude_hand":h,"matches":matches,"exact_line":strict},separators=(",",":"))+"\n")
+            print(json.dumps({"state":d,"exclude_hand":h,"matches":matches,"exact_line":strict},separators=(",",":")), file=gold)
             nonzero+=bool(matches);exact+=bool(strict);tot+=len(matches)
         report["diagnostic"][st]={"queries":len(rows),"nonzero":nonzero,"exact_line_nonzero":exact,"total_matches":tot}
 # Independent public transaction fixture generator, from original source
@@ -129,11 +129,24 @@ with (out/"live-snapshot-golden.jsonl").open("w") as gold:
             for oid,blob in db.execute("SELECT id,state FROM observation WHERE street=? AND hole_class=? AND position=? AND active_count=? AND detailed=? ORDER BY id",(st,hole_class(state),state["position"],state["active_count"],k)):
                 if comparable(state,json.loads(zlib.decompress(blob))):matches.append(oid)
             need(id in matches,"source self match")
-            gold.write(json.dumps({"input":input,"state":state,"matches":matches},separators=(",",":"))+"\\n")
+            print(json.dumps({"input":input,"state":state,"matches":matches},separators=(",",":")), file=gold)
             n+=1
             if n==12:break
         need(n==12,"insufficient replayable fixtures")
         report["diagnostic"][st]["typed_fixtures"]=n
+# Check the actual serialized files before handing them to the native tests.
+# Both newline framing and complete JSON object counts must round-trip.
+for filename, expected_count, expected_fields in (
+    ("live-observation-golden.jsonl",240,{"state","exclude_hand","matches","exact_line"}),
+    ("live-snapshot-golden.jsonl",48,{"input","state","matches"}),
+):
+    raw=(out/filename).read_bytes()
+    need(raw.endswith(bytes([10])) and raw.count(bytes([10]))==expected_count,
+         filename+" invalid JSONL framing/count")
+    records=[json.loads(line) for line in raw.splitlines()]
+    need(len(records)==expected_count and all(type(r) is dict and set(r)==expected_fields for r in records),
+         filename+" invalid JSONL records")
+    print(filename,":",len(records),"JSON records round-tripped")
 db.close();src.close()
 report.update(database_bytes=file.stat().st_size,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
               limitations="Descriptive cross-format matching; 25% symmetric ratio tolerance is an engineering choice, not validated tournament transfer. Diagnostic queries reuse development corpus but exclude source hand.")
