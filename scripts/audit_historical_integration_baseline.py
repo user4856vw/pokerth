@@ -12,6 +12,7 @@ allowed={
 "src/gui/qt6-qml/components/KibitzerPanel.qml","src/gui/qt6-qml/cpp/gamehandler.cpp",
 "src/gui/qt6-qml/cpp/kibitzer_progress.cpp","src/gui/qt6-qml/qml.qrc",
 "scripts/build_live_historical_observations.py","scripts/audit_historical_integration_baseline.py",
+"scripts/verify_live_historical_apk.py",
 "docs/historical-reference-corrective.md",
 "src/gui/qt6-qml/cpp/historical_live.cpp","src/gui/qt6-qml/cpp/historical_live.h"}
 changed=git("diff","--name-only",BASE,"HEAD").splitlines()
