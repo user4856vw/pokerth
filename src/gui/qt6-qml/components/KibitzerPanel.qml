@@ -840,6 +840,7 @@ Rectangle {
             }
             Rectangle {
                 id: historyControl
+                objectName: "historyControl"
                 visible: kb.historyPreference!==2
                 width: (parent.width-6*(historyToolbar.visibleCount-1))/historyToolbar.visibleCount
                 height: 24
@@ -859,6 +860,7 @@ Rectangle {
             }
             Rectangle {
                 id: directOuts
+                objectName: "directOuts"
                 width: (parent.width-6*(historyToolbar.visibleCount-1))/historyToolbar.visibleCount
                 height: 24
                 radius: 5
@@ -1042,6 +1044,7 @@ Rectangle {
 
     Popup {
         id: historyPreferencePopup
+        objectName: "historyPreferencePopup"
         parent: Overlay.overlay
         modal: true
         focus: true
@@ -1085,11 +1088,13 @@ Rectangle {
                 Layout.fillWidth: true
                 TrainerButton {
                     Layout.fillWidth: true
+                    objectName: "historyDisable"
                     text: qsTr("Disable")
                     onClicked: kb.chooseHistoryPreference(2)
                 }
                 TrainerButton {
                     Layout.fillWidth: true
+                    objectName: "historyRetain"
                     text: qsTr("Retain")
                     onClicked: kb.chooseHistoryPreference(1)
                 }
@@ -1099,6 +1104,7 @@ Rectangle {
 
     Popup {
         id: historyPopup
+        objectName: "historyPopup"
         parent: Overlay.overlay
         modal: true
         focus: true
@@ -1155,6 +1161,7 @@ Rectangle {
                     width: historyScroll.availableWidth; spacing: 9
                     Column {
                         id: historicalSummary
+                        objectName: "historicalSummary"
                         visible: historyPopup.page===0
                         width: parent.width; spacing: 7
                         Text {
@@ -1373,6 +1380,7 @@ Rectangle {
 
     Popup {
         id: mcPopup
+        objectName: "mcPopup"
         parent: Overlay.overlay
         modal: true
         focus: true
@@ -1481,6 +1489,7 @@ Rectangle {
             }
             TrainerButton {
                 Layout.fillWidth: true
+                objectName: "historyPreferenceEntry"
                 text: qsTr("Historical references: %1").arg(kb.historyPreference===1 ?
                     qsTr("On") : kb.historyPreference===2 ? qsTr("Off") : qsTr("Not decided"))
                 onClicked: {
@@ -1872,6 +1881,7 @@ Rectangle {
 
     Popup {
         id: explanationPopup
+        objectName: "explanationPopup"
         onClosed: {
             kb.liveExplanation = false
             kb.educationSnapshot = null
