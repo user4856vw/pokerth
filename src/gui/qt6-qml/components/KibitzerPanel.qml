@@ -1001,15 +1001,18 @@ Rectangle {
         y: Math.max(8, (parent.height-height)/2)
         width: Math.min(575,parent.width-16)
         // Fit the summary instead of reserving a full screen for a warning.
-        height: Math.min(parent.height-16, historyTitle.implicitHeight
-                         + historyBody.implicitHeight + 2*padding + 9)
+        height: Math.min(parent.height-16, Math.max(130, historyTitle.implicitHeight
+                         + historyBody.implicitHeight + 2*padding + 9))
         padding: 12
         background: Rectangle { radius: 13; color: "#1c2636"; border.color: "#94a9ca" }
         property int page: 0 // 0 summary; 1 examples; 2 explanation; 3 individual example
         property int selectedExample: -1
         onAboutToShow: { page=0; selectedExample=-1 }
         onClosed: { page=0; selectedExample=-1 }
-        onPageChanged: historyScroll.contentItem.contentY = 0
+        onPageChanged: {
+            if (historyScroll && historyScroll.contentItem)
+                historyScroll.contentItem.contentY = 0
+        }
         readonly property var evidence: kb.myTurnNow && !kb.advicePending && kb.advice.status === "ready"
             ? (kb.advice.historical || {}) : ({})
         readonly property var examples: evidence.examples || []
