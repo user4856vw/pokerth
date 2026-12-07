@@ -239,6 +239,7 @@ public:
 	Q_INVOKABLE void endLocalGame();
 	Q_INVOKABLE bool isLocalGameRunning() const;
 	Q_INVOKABLE QVariantMap kibitzerAdvice() const;
+	Q_INVOKABLE QVariantMap kibitzerRecordedCashCase(int index) const;
 	int kibitzerMonteCarloRuns() const { return m_kibitzerMonteCarloRuns; }
 	Q_INVOKABLE bool kibitzerSetMonteCarloRuns(int requested);
 	Q_INVOKABLE QVariantList kibitzerOpponentRanges() const;
