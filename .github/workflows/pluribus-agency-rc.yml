@@ -1,0 +1,281 @@
+name: HIST-RC-AGENCY Release 12 user-agency candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-RC-AGENCY.launch']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hist-corrective-apk
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-RC-AGENCY once'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BUILD_TARGET: pokerth_qml-client
+      PACKAGE_FORMAT: apk
+      ANDROID_ABIS: arm64-v8a
+      QT_VERSION: 6.9.3
+      ANDROID_API_LEVEL: '35'
+      ANDROID_MIN_SDK: '28'
+      ANDROID_PACKAGE_NAME: net.pokerth.KibitzerHistorical
+      POKERTH_HISTORICAL_STUDY: 'ON'
+      BUILD_JOBS: '1'
+      BUILD_CCACHE: '1'
+      VCPKG_MAX_CONCURRENCY: '1'
+      CCACHE_DIR: /home/runner/.cache/pokerth-android-ccache
+      CCACHE_MAXSIZE: 512M
+      CCACHE_COMPILERCHECK: content
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      HAS_KEYSTORE: ${{ secrets.KIBITZER_KEYSTORE_BASE64 != '' && 'true' || 'false' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0dd2aee92dca5590d6e639db8d2f3999a2f22eb3
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify pinned Release 12 revision before Android setup
+        run: |
+          test "$(git rev-parse HEAD)" = "0dd2aee92dca5590d6e639db8d2f3999a2f22eb3"
+          test "$(git merge-base 85c48daad1b21de105e92757b72b00739eb0240a HEAD)" = "85c48daad1b21de105e92757b72b00739eb0240a"
+          python3 - <<'PY'
+          import subprocess
+          changed=subprocess.check_output(["git","diff","--name-only","85c48daad1b21de105e92757b72b00739eb0240a","HEAD"],text=True).splitlines()
+          allowed={"docs/historical-reference-corrective.md","scripts/audit_historical_integration_baseline.py",
+                   "src/gui/qt6-qml/components/KibitzerPanel.qml","src/gui/qt6-qml/cpp/gamehandler.cpp",
+                   "src/gui/qt6-qml/cpp/gamehandler.h","src/gui/qt6-qml/cpp/historical/preference.h",
+                   "src/gui/qt6-qml/cpp/historical_live.cpp"}
+          assert all(p in allowed or p.startswith("tests/kibitzer/historical_live/") for p in changed),changed
+          print("Only approved GUI, consent, diagnostics and QA changes since verified build 3001")
+          PY
+          python3 scripts/audit_historical_integration_baseline.py
+          bash -n build_android_qml.sh
+      - name: Install lightweight Qt host interaction test dependencies
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qttest
+      - name: Gate Android build on actual QML navigation and persistent consent
+        timeout-minutes: 5
+        run: |
+          cmake -S tests/kibitzer/historical_live/rc -B /tmp/historical-rc -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/historical-rc -j2
+          ctest --test-dir /tmp/historical-rc --output-on-failure -V
+      - uses: actions/download-artifact@v4
+        with:
+          name: historical-live-verified
+          run-id: 47865425941
+          github-token: ${{ github.token }}
+          path: data/historical
+      - name: Verify transferred index and exclude test fixtures
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,hashlib,sqlite3
+          p=Path("data/historical")
+          assert {x.name for x in p.iterdir()}=={"pluribus-live-observations.sqlite","live-observation-report.json"}
+          db=p/"pluribus-live-observations.sqlite"
+          r=json.loads((p/"live-observation-report.json").read_text())
+          assert hashlib.sha256(db.read_bytes()).hexdigest()==r["sha256"]=="23657ba6072fd15d9d920f097d119a9a853cb3a7387d3afe3278ced9b9358a5c"
+          assert db.stat().st_size==r["database_bytes"]
+          assert r["counts"]=={"preflop":51401,"flop":11760,"turn":7681,"river":5345}
+          with sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True) as c:
+              assert c.execute("SELECT count(*) FROM observation").fetchone()[0]==76187
+          print("Verified gate-produced full index; no test fixtures")
+          PY
+      - name: Verify Qt QML resource manifest
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path("src/gui/qt6-qml")
+          cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+          qrc = (root / "qml.qrc").read_text(encoding="utf-8")
+          block = re.search(r"set\(QML_FILES\s*(.*?)\n\)", cmake, re.S)
+          if block is None:
+              raise SystemExit("QML_FILES not found in CMakeLists.txt")
+          listed = set(re.findall(r"^\s*(components/[\w/-]+\.qml)\s*$", block.group(1), re.M))
+          embedded = set(re.findall(r"<file>([^<]+)</file>", qrc))
+          # These variants are packaged under an alias in svgicon.qrc.in.
+          alternate = {"components/SvgIconImage.qml", "components/SvgIconVector.qml"}
+          missing = sorted(listed - embedded - alternate)
+          if missing:
+              raise SystemExit("QML components missing from qml.qrc: " + ", ".join(missing))
+          print(f"Verified {len(listed - alternate)} packaged QML components")
+          PY
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android/sdk/ndk /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - name: Restore Qt kit
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/Qt
+          key: kibitzer-qt-693-arm64-v8a-${{ github.run_id }}
+          restore-keys: |
+            kibitzer-qt-693-arm64-v8a-
+      - name: Restore vcpkg
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/vcpkg
+          key: kibitzer-vcpkg-arm64-v8a-historical-v1
+          restore-keys: |
+            kibitzer-vcpkg-arm64-v8a-
+      - name: Restore Gradle cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: kibitzer-gradle-arm64-v8a-${{ github.run_id }}
+          restore-keys: |
+            kibitzer-gradle-arm64-v8a-
+      - name: Install ccache and record runner resource limits
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ccache
+          ccache --version
+          ccache --set-config=max_size=512M
+          echo "CPU count: $(nproc)"
+          free -h
+          df -h /
+          for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.swap.max /sys/fs/cgroup/memory.events; do
+            if [ -r "$f" ]; then echo "$f"; cat "$f"; fi
+          done
+      - name: Restore native compiler object cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/pokerth-android-ccache
+          key: pokerth-android-ccache-qt693-ndk28-arm64-${{ github.run_id }}
+          restore-keys: |
+            pokerth-android-ccache-qt693-ndk28-arm64-
+      - name: Prepare signing key
+        env:
+          KEY_BASE64: ${{ secrets.KIBITZER_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.KIBITZER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KIBITZER_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KIBITZER_KEY_PASSWORD }}
+        run: |
+          if [ "$HAS_KEYSTORE" = 'true' ]; then
+            printf '%s' "$KEY_BASE64" | base64 -d > "$RUNNER_TEMP/kibitzer.keystore"
+            echo "ANDROID_KEYSTORE_PASS=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASS=${KEY_PASS:-$KEY_PASSWORD}" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/kibitzer.keystore" \
+              -alias kibitzer -keyalg RSA -keysize 3072 -validity 3650 \
+              -storepass temporary-test-key -keypass temporary-test-key \
+              -dname 'CN=PokerTH Kibitzer Test,O=Local Build,C=DE'
+            echo 'ANDROID_KEYSTORE_PASS=temporary-test-key' >> "$GITHUB_ENV"
+            echo 'ANDROID_KEY_ALIAS=kibitzer' >> "$GITHUB_ENV"
+            echo 'ANDROID_KEY_PASS=temporary-test-key' >> "$GITHUB_ENV"
+            echo 'WARNING: Ephemeral signing key; a previous Historical test install may need removal. The normal trainer has a different package ID and is unaffected.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/kibitzer.keystore" >> "$GITHUB_ENV"
+      - name: Bounded native compilation with resource telemetry
+        id: native
+        timeout-minutes: 28
+        run: |
+          monitor() {
+            while true; do
+              {
+                date -u +%FT%TZ
+                awk '/MemTotal:|MemAvailable:|SwapFree:/{print}' /proc/meminfo
+                df -h /
+                for f in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events; do
+                  if [ -r "$f" ]; then echo "$f"; cat "$f"; fi
+                done
+              } | tee -a "$GITHUB_WORKSPACE/build-resources.log"
+              sleep 15
+            done
+          }
+          monitor &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+          export VERSION_CODE=$((4000 + GITHUB_RUN_NUMBER))
+          BUILD_NATIVE_ONLY=1 bash build_android_qml.sh
+          ccache --show-stats
+      - name: Checkpoint compiler cache before packaging
+        if: always() && steps.native.outcome != 'skipped' && steps.native.outcome != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/pokerth-android-ccache
+          key: pokerth-android-ccache-qt693-ndk28-arm64-${{ github.run_id }}
+      - name: Package signed APK from completed native build
+        timeout-minutes: 10
+        run: |
+          monitor() {
+            while true; do
+              {
+                date -u +%FT%TZ
+                awk '/MemTotal:|MemAvailable:|SwapFree:/{print}' /proc/meminfo
+                df -h /
+                for f in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events; do
+                  if [ -r "$f" ]; then echo "$f"; cat "$f"; fi
+                done
+              } | tee -a "$GITHUB_WORKSPACE/build-resources.log"
+              sleep 15
+            done
+          }
+          monitor &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+          export VERSION_CODE=$((4000 + GITHUB_RUN_NUMBER))
+          BUILD_NATIVE_ONLY=0 bash build_android_qml.sh
+      - name: Verify final APK and embedded resource payload
+        run: |
+          shopt -s nullglob
+          apks=(PokerTH-*.apk)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          bt="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          "$bt/aapt" dump badging "$apk" | tee historical-apk-badging.txt
+          grep -F "package: name='net.pokerth.KibitzerHistorical'" historical-apk-badging.txt
+          python3 scripts/verify_live_historical_apk.py "$apk" build-android-arm64-v8a
+          qmlformat="$HOME/Qt/6.9.3/gcc_64/bin/qmlformat"
+          test -x "$qmlformat"
+          "$qmlformat" src/gui/qt6-qml/components/KibitzerPanel.qml >/dev/null
+          "$qmlformat" src/gui/qt6-qml/pages/GamePage.qml >/dev/null
+          echo "QML parser checks passed for both current-reference and AUTO pages"
+      - name: Upload verified experimental APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokerTH-Historical-v12-Agency-RC-arm64-v8a-${{ github.run_number }}
+          path: |
+            PokerTH-*.apk
+            historical-apk-report.json
+            historical-apk-badging.txt
+            data/historical/live-observation-report.json
+            build-resources.log
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1
+      - name: Save upgraded vcpkg cache only after success
+        if: success() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/vcpkg
+          key: kibitzer-vcpkg-arm64-v8a-historical-v1
+      - name: Retain resource diagnostics on ordinary failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-resource-diagnostics
+          path: build-resources.log
+          if-no-files-found: warn
+          retention-days: 3
