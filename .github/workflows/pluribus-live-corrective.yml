@@ -1,0 +1,134 @@
+name: HIST-P2-001C Corrective Live Reference Gate
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P2-001C.launch']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hist-p2-001c
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P2-001C once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8b0c1d6ee8c89dc87be2b0d7be6a37345290c604
+          persist-credentials: false
+      - name: Verify Release 12 lineage and retired GUI
+        run: |
+          git fetch --depth=1 origin baa5b453e12b097233aa9fbaa8b6a203ec1fe50c
+          git diff --exit-code FETCH_HEAD HEAD -- src/gui/qt6-qml/pages/GamePage.qml src/gui/qt6-qml/cpp/gamehandler.h src/engine
+          grep -F 'text: gamePage.autoTrialEnabled ? "STOP" : "AUTO"' src/gui/qt6-qml/pages/GamePage.qml
+          grep -F 'kibitzerAutoplayStep()' src/gui/qt6-qml/cpp/gamehandler.cpp
+          ! grep -E '88 decisions|88 actual|historicalPilot|30-DAY HISTORICAL HAND PILOT|recordedCase|OPEN RECORDED CASH CASE|verifiedPokerCatalog' src/gui/qt6-qml/components/KibitzerPanel.qml src/gui/qt6-qml/cpp/gamehandler.cpp src/gui/qt6-qml/cpp/kibitzer_progress.cpp
+          bash -n build_android_qml.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: historical-study-assets
+          run-id: 47819558876
+          github-token: ${{ github.token }}
+          path: data/historical
+      - name: Verify corpus digest
+        run: echo 'f44905ad54645e1981fe120b96cfa36d7c775a7bd77e5f739aa6167a4a355d1f  data/historical/pluribus-compact-v2.sqlite' | sha256sum -c -
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qt6-base-dev nlohmann-json3-dev libsqlite3-dev zlib1g-dev
+      - name: Verify current-card and public-ledger projection
+        run: |
+          cmake -S tests/kibitzer/historical_live -B /tmp/historical-live -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/historical-live -j2
+          ctest --test-dir /tmp/historical-live --output-on-failure -V
+      - name: Unit-test review classifier and training statistics
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_review.cpp -o /tmp/kibitzer-review-test
+          /tmp/kibitzer-review-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_autoplay.cpp -o /tmp/kibitzer-autoplay-test
+          /tmp/kibitzer-autoplay-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_training_stats.cpp -o /tmp/kibitzer-stats-test
+          /tmp/kibitzer-stats-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/engine/local_engine \
+            tests/kibitzer/test_ranges.cpp \
+            src/engine/local_engine/holecardsrange.cpp -o /tmp/kibitzer-ranges-test
+          /tmp/kibitzer-ranges-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_aggression.cpp -o /tmp/kibitzer-aggression-test
+          /tmp/kibitzer-aggression-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_tournament_stats.cpp -o /tmp/kibitzer-tournament-test
+          /tmp/kibitzer-tournament-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_betsizing.cpp \
+            src/engine/local_engine/holecardsrange.cpp \
+            -o /tmp/kibitzer-betsizing-test
+          /tmp/kibitzer-betsizing-test
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp \
+            tests/kibitzer/test_mc_config.cpp -o /tmp/kibitzer-mc-config-test
+          /tmp/kibitzer-mc-config-test
+      - name: Gate APK on preflop policy and P0/V7 incident regressions
+        run: |
+          set -eu
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp tests/kibitzer/test_preflop_policy.cpp -o /tmp/kibitzer-preflop
+          /tmp/kibitzer-preflop
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_strategy_p0.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-p0-v7
+          /tmp/kibitzer-p0-v7
+      - name: Compile and run V8 empirical model and pot-tier regressions
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_empirical_v8.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v8
+          /tmp/kibitzer-v8
+      - name: Compile and run V9 response EV and simulation regressions
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_response_v9.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v9
+          /tmp/kibitzer-v9
+      - name: V10 consistency regressions and proactive audit tests
+        run: |
+          set -eu
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_consistency_v10.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v10
+          /tmp/kibitzer-v10
+          python3 -m unittest discover -s tests/kibitzer -p test_proactive_audit.py -v
+      - name: V11 experimental BB defence regressions
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_bb_defense_v11.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v11
+          /tmp/kibitzer-v11
+      - name: V11.5 expensive fourbet scope regressions
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic \
+            -I src/gui/qt6-qml/cpp -I src/engine/local_engine \
+            tests/kibitzer/test_fourbet_v115.cpp src/engine/local_engine/handevaluator.cpp \
+            -o /tmp/kibitzer-v115
+          /tmp/kibitzer-v115
