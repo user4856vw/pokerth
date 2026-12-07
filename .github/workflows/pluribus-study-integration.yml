@@ -1,0 +1,82 @@
+name: HIST-P2-001A Qt Historical Study Integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [stable]
+    paths: ['.github/experiments/HIST-P2-001A.launch']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: hist-p2-001a
+  cancel-in-progress: false
+jobs:
+  integration:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Launch HIST-P2-001A once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a952bf1273a749f448d7adc75cdd9b41a9ee5d5
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 833203ff6df478108644c5d04614d29ffd016dc9
+          path: .research
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pluribus-compact-v2
+          run-id: 47707298328
+          github-token: ${{ github.token }}
+          path: data/historical
+      - uses: actions/download-artifact@v4
+        with:
+          name: pluribus-policy-v1
+          run-id: 47809514109
+          github-token: ${{ github.token }}
+          path: data/historical
+      - name: Verify pinned artifacts
+        run: |
+          cd data/historical
+          echo 'f44905ad54645e1981fe120b96cfa36d7c775a7bd77e5f739aa6167a4a355d1f  pluribus-compact-v2.sqlite' | sha256sum -c -
+          echo '6997c7da8dc8cdfec907d6d3eed9c1b80f582d798cac7d8f6151b513dceb0b74  pluribus-policy-v1.json' | sha256sum -c -
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install research dependencies
+        run: python -m pip install --disable-pip-version-check --retries 0 pyarrow==20.0.0 pokerkit==0.7.8
+      - name: Reconstruct validated decision-time snapshots
+        working-directory: .research
+        env:
+          HIST_CAPTURE_LEGAL: '1'
+        run: python scripts/audit_pluribus_full.py
+      - name: Prepare offline cases and independent Python expectations
+        working-directory: .research
+        run: PYTHONPATH=scripts python ../scripts/prepare_historical_study.py ../data/historical
+      - name: Install host Qt and native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qt6-base-dev nlohmann-json3-dev libsqlite3-dev zlib1g-dev
+      - name: Compile real resource loader with and without assets
+        run: |
+          cmake -S tests/kibitzer/historical_study -B /tmp/historical-study -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/historical-study -j2
+      - name: Run Qt integration and disabled-build tests
+        run: ctest --test-dir /tmp/historical-study --output-on-failure -V
+      - name: Check Android script syntax
+        run: bash -n build_android_qml.sh
+      - name: Retain verified asset bundle for later APK build
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: historical-study-assets
+          path: |
+            data/historical/pluribus-compact-v2.sqlite
+            data/historical/pluribus-policy-v1.json
+            data/historical/recorded-cases.json
+            data/historical/expected-results.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1
