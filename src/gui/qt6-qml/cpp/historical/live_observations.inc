@@ -41,7 +41,7 @@ class Index{
   auto q=matchingQuery(d);auto detailed=encode(q.keys[7]),exact=encode(q.keys[8]);
   Stmt s(db,"SELECT id,hand,session,actor,exact_line,state,action,paid FROM observation WHERE street=? AND hole_class=? AND position=? AND active_count=? AND detailed=? ORDER BY id");
   auto bind=[&](int i,const std::string& x){need(sqlite3_bind_text(s.s,i,x.c_str(),-1,SQLITE_TRANSIENT)==SQLITE_OK,"text bind");};
-  bind(1,d.at("street"));bind(2,holeClass(d));bind(3,d.at("position"));s.integer(4,d.at("active_count"));s.blob(5,detailed);
+  bind(1,d.at("street").get<std::string>());bind(2,holeClass(d));bind(3,d.at("position").get<std::string>());s.integer(4,d.at("active_count").get<int>());s.blob(5,detailed);
   J ids=J::array(),strict=J::array();
   std::vector<J> observations;std::set<std::string> hands,sessions,actors;
   while(s.next()){
@@ -69,7 +69,7 @@ class Index{
   });
   J examples=J::array();std::set<std::string> displayed;
   for(auto& r:observations){
-   if(!displayed.insert(r.at("hand")).second)continue;
+   if(!displayed.insert(r.at("hand").get<std::string>()).second)continue;
    r.erase("distance");examples.push_back(r);if(examples.size()==3)break;
   }
   return {{"status",ids.empty()?"insufficient_evidence":"observations"},
