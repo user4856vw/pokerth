@@ -19,11 +19,18 @@ int main(int argc,char** argv){
   auto hole=state.value("hole").toList();
   if(hole.size()!=2||hole[0].toString().toStdString()!=v.at("state").at("hole")[0].get<std::string>()||
       hole[1].toString().toStdString()!=v.at("state").at("hole")[1].get<std::string>())return 3;
-  x.seats.pop_back();result=historicalLiveObservations(x);
-  if(result.value("status").toString()!="unsupported_scope"||result.contains("examples"))return 4;
+  auto shortTable=x;
+  shortTable.seats.pop_back();result=historicalLiveObservations(shortTable);
+  if(result.value("status").toString()!="unsupported_scope"||result.contains("examples")||
+     result.value("dealt_seats").toInt()!=5)return 4;
+  auto fullTable=x;
+  for(int id=6;id<10;++id)fullTable.seats.push_back({id,0,100*x.bb,0,false});
+  result=historicalLiveObservations(fullTable);
+  if(result.value("status").toString()!="unsupported_scope"||result.contains("examples")||
+     result.value("dealt_seats").toInt()!=10)return 6;
   ++n;
  }
  if(n!=48)return 5;
- std::cout<<"48 Qt resource-backed live decisions, 48 scope rejections passed\n";
+ std::cout<<"48 Qt resource-backed live decisions, 96 scope rejections (5 and 10 dealt seats) passed\n";
  return 0;
 }
