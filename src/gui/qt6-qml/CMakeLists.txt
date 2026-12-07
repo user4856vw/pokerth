@@ -26,6 +26,7 @@ set(POKERTH_QML_CLIENT_SRC ../../pokerth.cpp
     cpp/lobbyhandler.cpp
     cpp/gamehandler.cpp
     cpp/kibitzer_progress.cpp
+    cpp/historical_live.cpp
     cpp/chattranslator.cpp
     cpp/texttranslator.cpp
     ../chattranslator/chattranslatorcore.cpp
@@ -333,6 +334,23 @@ add_library(miniz STATIC ${CMAKE_SOURCE_DIR}/src/third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC ${CMAKE_SOURCE_DIR}/src/third_party/miniz)
 target_compile_definitions(miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_STDIO)
 set_target_properties(miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+option(POKERTH_HISTORICAL_STUDY "Bundle full live historical observation index" OFF)
+if(POKERTH_HISTORICAL_STUDY)
+    find_package(SQLite3 REQUIRED)
+    find_package(ZLIB REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    set(_hist_assets "${CMAKE_CURRENT_SOURCE_DIR}/../../../data/historical")
+    set(_hist_index "${_hist_assets}/pluribus-live-observations.sqlite")
+    if(NOT EXISTS "${_hist_index}")
+        message(FATAL_ERROR "Missing verified live historical index")
+    endif()
+    file(SHA256 "${_hist_index}" _hist_sha)
+    target_compile_definitions(pokerth_qml-client PRIVATE POKERTH_HISTORICAL_STUDY POKERTH_HISTORICAL_INDEX_SHA256="${_hist_sha}")
+    target_link_libraries(pokerth_qml-client PRIVATE SQLite::SQLite3 ZLIB::ZLIB nlohmann_json::nlohmann_json)
+    qt_add_resources(pokerth_qml-client historical_live
+        PREFIX "/historical" BASE "${_hist_assets}" FILES "${_hist_index}")
+endif()
 
 target_link_libraries(pokerth_qml-client PUBLIC pokerth_lib)
 target_link_libraries(pokerth_qml-client PUBLIC pokerth_db)
