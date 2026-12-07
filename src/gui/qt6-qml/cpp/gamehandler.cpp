@@ -33,6 +33,7 @@
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
 #include "historical_live.h"
+#include "historical/preference.h"
 #include "kibitzer_tournament_stats.h"
 #include <equitycalculator.h>
 #include <holecardsrange.h>
@@ -199,9 +200,7 @@ GameHandler::GameHandler(QObject *parent)
 	// Training preference is separate from history: restoring JSON decisions
 	// must not unexpectedly change the device's Monte Carlo run setting.
 	QSettings settings(QStringLiteral("PokerTH"), QStringLiteral("KibitzerTrainer"));
-	bool validHistoryPreference = false;
-	const int historyPreference = settings.value(QStringLiteral("historicalReferencePreferenceV1"),0).toInt(&validHistoryPreference);
-	m_kibitzerHistoryPreference = validHistoryPreference && historyPreference>=0 && historyPreference<=2 ? historyPreference : 0;
+	m_kibitzerHistoryPreference = HistoricalPreference::read(settings);
 	bool parsed = false;
 	const int storedRuns = settings.value(QStringLiteral("monteCarloRuns"),
 		KibitzerMonteCarlo::kDefaultRuns).toInt(&parsed);
@@ -294,11 +293,8 @@ bool GameHandler::kibitzerSetMonteCarloRuns(int requested)
 
 bool GameHandler::kibitzerSetHistoryPreference(int requested)
 {
-    if (requested!=1 && requested!=2) return false;
     QSettings settings(QStringLiteral("PokerTH"),QStringLiteral("KibitzerTrainer"));
-    settings.setValue(QStringLiteral("historicalReferencePreferenceV1"),requested);
-    settings.sync();
-    if (settings.status()!=QSettings::NoError) return false;
+    if (!HistoricalPreference::save(settings,requested)) return false;
     m_kibitzerHistoryPreference=requested;
     emit kibitzerHistoryPreferenceChanged();
     return true;
@@ -308,7 +304,7 @@ QVariantMap GameHandler::kibitzerRequestHistoricalReference(const QString &conte
 {
     // Do not open the historical database or query it from ordinary advice,
     // autoplay, background refreshes, or before explicit user consent.
-    if (m_kibitzerHistoryPreference!=1)
+    if (!HistoricalPreference::permitsLookup(m_kibitzerHistoryPreference))
         return {{"status",QStringLiteral("disabled")}};
     if (context.isEmpty() || context!=kibitzerLiveContext())
         return {{"status",QStringLiteral("stale")}};
