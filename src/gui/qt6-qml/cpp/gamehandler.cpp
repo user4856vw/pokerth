@@ -199,6 +199,9 @@ GameHandler::GameHandler(QObject *parent)
 	// Training preference is separate from history: restoring JSON decisions
 	// must not unexpectedly change the device's Monte Carlo run setting.
 	QSettings settings(QStringLiteral("PokerTH"), QStringLiteral("KibitzerTrainer"));
+	bool validHistoryPreference = false;
+	const int historyPreference = settings.value(QStringLiteral("historicalReferencePreferenceV1"),0).toInt(&validHistoryPreference);
+	m_kibitzerHistoryPreference = validHistoryPreference && historyPreference>=0 && historyPreference<=2 ? historyPreference : 0;
 	bool parsed = false;
 	const int storedRuns = settings.value(QStringLiteral("monteCarloRuns"),
 		KibitzerMonteCarlo::kDefaultRuns).toInt(&parsed);
@@ -287,6 +290,41 @@ bool GameHandler::kibitzerSetMonteCarloRuns(int requested)
     m_kibitzerMonteCarloRuns = requested;
     emit kibitzerMonteCarloRunsChanged();
     return true;
+}
+
+bool GameHandler::kibitzerSetHistoryPreference(int requested)
+{
+    if (requested!=1 && requested!=2) return false;
+    QSettings settings(QStringLiteral("PokerTH"),QStringLiteral("KibitzerTrainer"));
+    settings.setValue(QStringLiteral("historicalReferencePreferenceV1"),requested);
+    settings.sync();
+    if (settings.status()!=QSettings::NoError) return false;
+    m_kibitzerHistoryPreference=requested;
+    emit kibitzerHistoryPreferenceChanged();
+    return true;
+}
+
+QVariantMap GameHandler::kibitzerRequestHistoricalReference(const QString &context) const
+{
+    // Do not open the historical database or query it from ordinary advice,
+    // autoplay, background refreshes, or before explicit user consent.
+    if (m_kibitzerHistoryPreference!=1)
+        return {{"status",QStringLiteral("disabled")}};
+    if (context.isEmpty() || context!=kibitzerLiveContext())
+        return {{"status",QStringLiteral("stale")}};
+    const auto hero=m_players.at(0).toMap();
+    const int hole[2]={hero.value("card0",-1).toInt(),hero.value("card1",-1).toInt()};
+    if (hole[0]<0 || hole[0]>=52 || hole[1]<0 || hole[1]>=52 || hole[0]==hole[1])
+        return {{"status",QStringLiteral("invalid_context")}};
+    const int n=m_boardCardCount;
+    if ((n!=0 && n!=3 && n!=4 && n!=5) || m_boardCards.size()<n)
+        return {{"status",QStringLiteral("invalid_context")}};
+    int board[5]={-1,-1,-1,-1,-1};
+    for(int i=0;i<n;++i) board[i]=m_boardCards.at(i).toInt();
+    auto result=kibitzerHistoricalEvidence(hole,board,n,0,0,0);
+    if (context!=kibitzerLiveContext())
+        return {{"status",QStringLiteral("stale")}};
+    return result;
 }
 
 bool GameHandler::kibitzerSetPreflopConfig(int threeBetPercent,
@@ -2200,9 +2238,8 @@ QVariantMap GameHandler::kibitzerAdvice() const
     out["phase"] = m_phaseText;
     out["canRaise"] = m_maxRaiseAmount > 0;
     out["activeRanges"] = rangeRows;
-    // Descriptive full-corpus historical observations, independent of strategy.
-    out["historical"] = kibitzerHistoricalEvidence(
-        hole,board,boardSize,opponents,pot,price);
+    // Historical lookup is deliberately excluded from ordinary advice and AUTO.
+    // Only the explicit consent-gated request API may query the index.
     out["rangeStatus"] = anyCustom ? QStringLiteral("pending") : QStringLiteral("baseline");
     out["effectiveEquity"] = equity;
     out["effectiveSamples"] = estimate.samples;
