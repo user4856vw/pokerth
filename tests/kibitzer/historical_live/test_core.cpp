@@ -40,7 +40,7 @@ int main(int argc,char** argv){
    for(int c=0;c<52;++c)if(!forbidden.count(c)&&c%13!=input.hole[0]%13){a.hole[0]=c;break;}
    auto different=HistoricalSnapshot::build(a);auto rr=index.lookup(different);
    need(rr.at("current_state")==different&&rr.at("hole_class")!=oldClass,"holding change not reflected");
-   for(auto& e:rr.at("examples"))need(HistoricalObservations::holeClass(e.at("state"))==rr.at("hole_class"),"unrelated holding");
+   for(auto& e:rr.at("examples"))need(HistoricalObservations::holeClass(e.at("state"))==rr.at("hole_class").get<std::string>(),"unrelated holding");
    ++changed;
    // Public stack geometry changes while the cards and betting sequence
    // remain identical: replay is still valid but 100-BB references must abstain.
