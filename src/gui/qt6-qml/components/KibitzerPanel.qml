@@ -228,7 +228,10 @@ Rectangle {
     readonly property int historyPreference: GameTable ? GameTable.kibitzerHistoryPreference : 0
     function requestHistory() {
         if (historyPreference===0) {
+            var initial=currentAdvice()
+            if (!initial) return
             historyPreferencePopup.openForDecision=true
+            historyPreferencePopup.requestedContext=initial.liveContext
             historyPreferencePopup.open()
             return
         }
@@ -247,7 +250,8 @@ Rectangle {
             historyPreferencePopup.feedback=qsTr("Could not save your preference. Try again.")
             return
         }
-        var showNow=historyPreferencePopup.openForDecision && preference===1
+        var showNow=historyPreferencePopup.openForDecision && preference===1 && GameTable
+            && sameContext(historyPreferencePopup.requestedContext,GameTable.kibitzerLiveContext())
         historyPreferencePopup.close()
         if (preference!==1 && historyPopup.visible) historyPopup.close()
         if (showNow) requestHistory()
@@ -1047,6 +1051,7 @@ Rectangle {
         width: Math.min(440,parent.width-16)
         padding: 12
         property bool openForDecision: false
+        property string requestedContext: ""
         property string feedback: ""
         onAboutToShow: feedback=""
         background: Rectangle { radius: 13; color: "#1c2636"; border.color: "#94a9ca" }
@@ -1480,6 +1485,7 @@ Rectangle {
                     qsTr("On") : kb.historyPreference===2 ? qsTr("Off") : qsTr("Not decided"))
                 onClicked: {
                     historyPreferencePopup.openForDecision=false
+                    historyPreferencePopup.requestedContext=""
                     mcPopup.close()
                     historyPreferencePopup.open()
                 }
