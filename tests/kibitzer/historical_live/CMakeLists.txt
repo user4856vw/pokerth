@@ -14,7 +14,7 @@ file(SHA256 "${DB}" DIGEST)
 # Core test uses exactly the production lookup and snapshot code.
 add_executable(historical-core-test test_core.cpp)
 target_include_directories(historical-core-test PRIVATE "${SRC}" "${ROOT}/src" "${ROOT}/src/engine")
-target_link_libraries(historical-core-test PRIVATE SQLite::SQLite3 ZLIB::ZLIB nlohmann_json::nlohmann_json)
+target_link_libraries(historical-core-test PRIVATE Qt6::Core SQLite::SQLite3 ZLIB::ZLIB nlohmann_json::nlohmann_json)
 # Independent host Qt resource path tests the actual application module.
 add_executable(historical-qt-test test_qt.cpp "${SRC}/historical_live.cpp")
 target_include_directories(historical-qt-test PRIVATE "${SRC}" "${ROOT}/src" "${ROOT}/src/engine")
