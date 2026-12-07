@@ -26,6 +26,7 @@ set(POKERTH_QML_CLIENT_SRC ../../pokerth.cpp
     cpp/lobbyhandler.cpp
     cpp/gamehandler.cpp
     cpp/kibitzer_progress.cpp
+    cpp/historical_cash_study.cpp
     cpp/chattranslator.cpp
     cpp/texttranslator.cpp
     ../chattranslator/chattranslatorcore.cpp
@@ -333,6 +334,28 @@ add_library(miniz STATIC ${CMAKE_SOURCE_DIR}/src/third_party/miniz/miniz.c)
 target_include_directories(miniz PUBLIC ${CMAKE_SOURCE_DIR}/src/third_party/miniz)
 target_compile_definitions(miniz PUBLIC MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_NO_STDIO)
 set_target_properties(miniz PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Opt-in until the asset/native Android build has been verified.
+option(POKERTH_HISTORICAL_STUDY "Bundle verified offline historical cash study" OFF)
+if(POKERTH_HISTORICAL_STUDY)
+    find_package(SQLite3 REQUIRED)
+    find_package(ZLIB REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    set(_hist_assets "${CMAKE_CURRENT_SOURCE_DIR}/../../../data/historical")
+    set(_hist_files
+        "${_hist_assets}/pluribus-compact-v2.sqlite"
+        "${_hist_assets}/pluribus-policy-v1.json"
+        "${_hist_assets}/recorded-cases.json")
+    foreach(_file IN LISTS _hist_files)
+        if(NOT EXISTS "${_file}")
+            message(FATAL_ERROR "Missing verified historical study asset: ${_file}")
+        endif()
+    endforeach()
+    target_compile_definitions(pokerth_qml-client PRIVATE POKERTH_HISTORICAL_STUDY)
+    target_link_libraries(pokerth_qml-client PRIVATE SQLite::SQLite3 ZLIB::ZLIB nlohmann_json::nlohmann_json)
+    qt_add_resources(pokerth_qml-client historical_study
+        PREFIX "/historical" BASE "${_hist_assets}" FILES ${_hist_files})
+endif()
 
 target_link_libraries(pokerth_qml-client PUBLIC pokerth_lib)
 target_link_libraries(pokerth_qml-client PUBLIC pokerth_db)
