@@ -776,6 +776,15 @@ Rectangle {
 
     Popup {
         id: historyPopup
+        property int cashIndex: 0
+        property var cashCase: ({})
+        function loadCashCase(index) {
+            cashCase = ({})
+            if (!GameTable || !GameTable.isLocalGameRunning()) return
+            cashIndex = index
+            cashCase = GameTable.kibitzerRecordedCashCase(index)
+        }
+        onClosed: cashCase = ({})
         parent: Overlay.overlay
         modal: true
         focus: true
@@ -793,7 +802,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true
-                    text: "HISTORICAL PRO DECISIONS"
+                    text: "HISTORICAL REFERENCES"
                     color: "#f0d891"
                     font.bold: true; font.pixelSize: 15
                     wrapMode: Text.WordWrap
@@ -808,6 +817,120 @@ Rectangle {
                 Column {
                     width: parent.width
                     spacing: 11
+                    Text {
+                        width: parent.width
+                        color: "#f0d891"; font.bold: true; font.pixelSize: 14
+                        wrapMode: Text.WordWrap
+                        text: "RECORDED CASH-GAME STUDY"
+                    }
+                    Text {
+                        width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        text: "Live reference: unavailable for tournaments. "
+                            + "Study a separate recorded decision from six-handed 100-BB NLHE "
+                            + "cash games against Pluribus. This is not your current hand."
+                    }
+                    TrainerButton {
+                        width: parent.width
+                        text: "OPEN RECORDED CASH CASE"
+                        onClicked: historyPopup.loadCashCase(0)
+                    }
+                    Column {
+                        width: parent.width
+                        spacing: 7
+                        visible: historyPopup.cashCase.status !== undefined
+                        Text {
+                            width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                            text: {
+                                var r = historyPopup.cashCase
+                                if (!r.study_only) return r.status === "not_packaged"
+                                    ? "Cash study assets are not included in this build."
+                                    : "Historical reference unavailable."
+                                var d = r.state || {}
+                                return "Recorded case " + (r.index + 1) + "/" + r.case_count
+                                    + " · " + d.street + " · " + d.position
+                                    + "\nOwn cards: " + (d.hole || []).join(" ")
+                                    + "\nBoard: " + ((d.board || []).join(" ") || "—")
+                                    + "\nPot: " + Number(d.pot_committed_bb).toFixed(2)
+                                    + " BB · to call: " + Number(d.call_bb).toFixed(2)
+                                    + " BB · stack: " + Number(d.behind_bb).toFixed(2) + " BB"
+                                    + "\nActive players: " + d.active_count
+                                    + "\nSource: " + r.source_id
+                            }
+                        }
+                        Text {
+                            width: parent.width; color: "#a9c1da"; font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                            visible: !!historyPopup.cashCase.study_only
+                            text: {
+                                var d = historyPopup.cashCase.state || {}
+                                var lines = d.public_prefix || []
+                                var text = []
+                                for (var i = 0; i < lines.length; ++i) {
+                                    var a = lines[i]
+                                    text.push(a[0] === "board" ? "Board: " + a[1].join(" ")
+                                        : a[0] + " " + a[1] + " " + a[2] + " BB")
+                                }
+                                return "Public line: " + (text.join(" · ") || "unopened")
+                            }
+                        }
+                        Text {
+                            width: parent.width; color: "#b9f0d1"; font.pixelSize: 13
+                            wrapMode: Text.WordWrap
+                            visible: !!historyPopup.cashCase.study_only
+                            text: {
+                                var r = historyPopup.cashCase
+                                if (r.status !== "available") return "No reference — " + r.status
+                                var p = r.probabilities
+                                var d = r.state
+                                return "Historical model tendencies (not advice)\n"
+                                    + "Fold " + (100*p[0]).toFixed(1) + "% · "
+                                    + (d.call_bb > 0 ? "Call " : "Check ") + (100*p[1]).toFixed(1) + "% · "
+                                    + (d.call_bb > 0 ? "Raise " : "Bet/raise ") + (100*p[2]).toFixed(1) + "%"
+                                    + "\nAbstraction: " + r.level
+                                    + "\nDirect evidence: " + r.direct_hands + " distinct hands, "
+                                    + r.direct_decisions + " decisions, " + r.direct_sessions
+                                    + " session groups, " + r.direct_actors + " pseudonyms."
+                                    + "\nDirect counts (fold/passive/aggressive): "
+                                    + r.direct_action_counts.join("/")
+                            }
+                        }
+                        Text {
+                            width: parent.width; color: "#a9c1da"; font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                            visible: historyPopup.cashCase.status === "available"
+                            text: {
+                                var r = historyPopup.cashCase
+                                var examples = r.examples || []
+                                var ids = []
+                                for (var i=0; i<examples.length; ++i)
+                                    ids.push(examples[i].decision_id + " · " + examples[i].action)
+                                return (r.disclaimer || "") + "\nStudy cases come from the fitted corpus; "
+                                    + "not independent validation. Supporting source IDs:\n" + ids.join("\n")
+                            }
+                        }
+                        RowLayout {
+                            width: parent.width
+                            visible: !!historyPopup.cashCase.study_only
+                            TrainerButton {
+                                Layout.fillWidth: true; text: "Previous"
+                                enabled: historyPopup.cashIndex > 0
+                                onClicked: historyPopup.loadCashCase(historyPopup.cashIndex - 1)
+                            }
+                            TrainerButton {
+                                Layout.fillWidth: true; text: "Next"
+                                enabled: historyPopup.cashIndex + 1 < Number(historyPopup.cashCase.case_count || 0)
+                                onClicked: historyPopup.loadCashCase(historyPopup.cashIndex + 1)
+                            }
+                        }
+                    }
+                    Rectangle { width: parent.width; height: 1; color: "#556781" }
+                    Text {
+                        width: parent.width
+                        color: "#f0d891"; font.bold: true; font.pixelSize: 14; wrapMode: Text.WordWrap
+                        text: "LEGACY TOURNAMENT ANALOGUE PILOT"
+                    }
                     Text {
                         width: parent.width
                         color: "#b9f0d1"
@@ -832,8 +955,7 @@ Rectangle {
                         color: "#a9c1da"
                         font.pixelSize: 11; wrapMode: Text.WordWrap
                         text: "PILOT CORPUS: 11 no-limit hold'em hands, 88 actual "
-                            + "decisions from the 2023 WSOP $50,000 Poker Players "
-                            + "Championship final table. Every example links to the "
+                            + "decisions from a 2023 WSOP NLHE event. Every example links to the "
                             + "published PHH transcript. Other game variants are excluded."
                     }
                     Repeater {
