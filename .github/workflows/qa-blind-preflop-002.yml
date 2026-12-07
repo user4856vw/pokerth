@@ -1,0 +1,54 @@
+name: Blind preflop quiz PT-PF-002
+on:
+  push:
+    branches: [qa/blind-preflop-002]
+    paths: ['.github/workflows/qa-blind-preflop-002.yml']
+permissions:
+  contents: read
+jobs:
+  decision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute unchanged headless policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >/tmp/quiz.cpp <<'CPP'
+          #define KIBITZER_FACTORIAL_AB
+          #define KIBITZER_V117
+          #define KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
+          #include "benchmark_v116_preflop_frequency_discovery.cpp"
+          const char* actionName(Action a){
+              switch(a){case Action::Fold:return "FOLD";case Action::Call:return "CALL";case Action::Raise:return "RAISE";case Action::Check:return "CHECK";default:return "OTHER";}
+          }
+          int main(){
+              HandEvaluator::init();
+              for(int depth:{5,10,20,50,100}) for(unsigned seed:{101u,202u,303u}){
+                  Table t(seed,116);t.logging=false;t.abMode=3;t.applyExactPolicy=true;
+                  t.bb=100;t.high=t.inc=100;t.street=0;t.dealer=1;t.sb=2;t.bbi=3;
+                  t.deck.fill(-1);t.deck[0]=38;t.deck[1]=39;
+                  t.board.fill(-1);
+                  for(int i=0;i<10;++i){
+                      auto& q=t.p[i];q.cash=i<5?depth*100:0;q.set=q.total=q.action=0;
+                      q.live=i<5;q.actedAt=-1;q.raised=q.paidRiver=false;
+                  }
+                  t.pay(2,50);t.pay(3,100);t.pay(4,100);
+                  t.p[4].action=3;t.p[4].actedAt=100;
+                  t.hist={{4,0,3,100,150,100,0,depth*100,5}};
+                  if(t.alive()!=5||t.live()!=5||t.role(0)!=4||t.next(4)!=0||t.next(0)!=1||t.pot()!=250||t.price(0)!=100)
+                      throw std::runtime_error("invalid quiz state");
+                  const auto d=t.hero(seed);
+                  std::cout<<"PT-PF-002 depth="<<depth<<" seed="<<seed
+                      <<" action="<<actionName(d.action)<<" amount="<<d.amount
+                      <<" reason="<<d.reason<<" A1="<<t.abA<<" B4a="<<t.abB<<std::endl;
+              }
+          }
+          CPP
+          g++ -std=c++20 -O2 -I tests/kibitzer -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            /tmp/quiz.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/quiz
+          /tmp/quiz | tee /tmp/quiz-results.txt
+          cat /tmp/quiz-results.txt >> "$GITHUB_STEP_SUMMARY"
