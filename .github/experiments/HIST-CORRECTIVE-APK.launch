@@ -1,0 +1,1 @@
+Explicitly approved conditional APK build. Release 12 baseline baa5b453e12b097233aa9fbaa8b6a203ec1fe50c; gate and build pinned to cb333e8a2ad3b9fe058e7cb3b7e893a69d0a0ad4. Android job requires successful host gate. ARM64 only, no automatic merge or retry; no QA fixtures packaged.
