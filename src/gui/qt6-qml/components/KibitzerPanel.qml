@@ -225,13 +225,24 @@ Rectangle {
         kb.explainLive("Model cross-check — correlated analytical evidence",
                        kb.councilExplanation(a.council))
     }
-    function historicalHeadline() {
-        var h = kb.advice.historical || {}
-        if (!kb.myTurnNow || kb.advicePending) return "No current decision"
+    function historicalHeadline(h) {
+        if (!kb.myTurnNow || kb.advicePending) return qsTr("No current decision")
         if (h.status === "observations")
-            return h.hole_class + " · " + h.matching_decisions + " matching observations"
-        if (h.status === "insufficient_evidence") return (h.hole_class || "") + " · no qualifying match"
-        return h.message || "Historical reference unavailable"
+            return qsTr("%1 matching observations").arg(h.matching_decisions)
+        if (h.status === "insufficient_evidence") return qsTr("No qualifying match")
+        if (h.status === "unsupported_scope")
+            return qsTr("Table size not covered")
+        if (h.status === "invalid_context") return qsTr("Public context not verified")
+        return qsTr("Historical reference unavailable")
+    }
+    function openOuts() {
+        var a = currentAdvice()
+        if (!a || (a.boardCodes || []).length < 3 || a.boardCodes.length >= 5)
+            return
+        kb.explainLive(qsTr("Outs"), "")
+        educationSnapshot = a
+        openHandAnalysis()
+        explanationTitle = qsTr("Outs and next-card analysis")
     }
     function historicalContext(d) {
         if (!d || !d.hole) return ""
@@ -881,6 +892,16 @@ Rectangle {
                 MouseArea { anchors.fill: parent; onClicked: kb.describeRangeScenario() }
             }
         }
+        TrainerButton {
+            id: directOuts
+            width: parent.width
+            visible: !kb.reviewMode && kb.myTurnNow && !kb.advicePending
+                && kb.advice.status === "ready"
+                && (kb.advice.boardCodes || []).length >= 3
+                && kb.advice.boardCodes.length < 5
+            text: qsTr("OUTS / NEXT CARD")
+            onClicked: kb.openOuts()
+        }
         Text {
             visible: !kb.reviewMode && kb.advice.status === "ready"
             width: parent.width
@@ -979,104 +1000,157 @@ Rectangle {
         x: Math.max(8, (parent.width-width)/2)
         y: Math.max(8, (parent.height-height)/2)
         width: Math.min(575,parent.width-16)
-        height: Math.min(705,parent.height-16)
+        // Fit the summary instead of reserving a full screen for a warning.
+        height: Math.min(parent.height-16, historyTitle.implicitHeight
+                         + historyBody.implicitHeight + 2*padding + 9)
         padding: 12
         background: Rectangle { radius: 13; color: "#1c2636"; border.color: "#94a9ca" }
+        property int page: 0 // 0 summary; 1 examples; 2 explanation; 3 individual example
+        property int selectedExample: -1
+        onAboutToShow: { page=0; selectedExample=-1 }
+        onClosed: { page=0; selectedExample=-1 }
+        onPageChanged: historyScroll.contentItem.contentY = 0
         readonly property var evidence: kb.myTurnNow && !kb.advicePending && kb.advice.status === "ready"
             ? (kb.advice.historical || {}) : ({})
+        readonly property var examples: evidence.examples || []
+        readonly property var selected: selectedExample >= 0 && selectedExample < examples.length
+            ? examples[selectedExample] : null
         ColumnLayout {
             anchors.fill: parent
             spacing: 9
             RowLayout {
+                id: historyTitle
                 Layout.fillWidth: true
                 Text {
                     Layout.fillWidth: true
-                    text: "HISTORICAL REFERENCE — CURRENT DECISION"
+                    text: historyPopup.page===0 ? qsTr("Historical reference") :
+                          historyPopup.page===1 ? qsTr("Matching observations") :
+                          historyPopup.page===2 ? qsTr("How matching works") : qsTr("Source observation")
                     color: "#f0d891"; font.bold: true; font.pixelSize: 15
                     wrapMode: Text.WordWrap
                 }
-                TrainerButton { text: "Close"; onClicked: historyPopup.close() }
+                TrainerButton {
+                    visible: historyPopup.page!==0
+                    text: qsTr("Back")
+                    onClicked: historyPopup.page=historyPopup.page===3?1:0
+                }
+                TrainerButton { text: qsTr("Close"); onClicked: historyPopup.close() }
             }
             ScrollView {
+                id: historyScroll
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: availableWidth
                 Column {
-                    width: parent.width; spacing: 9
-                    Text {
-                        width: parent.width
-                        color: "#b9f0d1"; font.bold: true; font.pixelSize: 13
-                        wrapMode: Text.WordWrap
-                        text: kb.historicalHeadline()
-                    }
-                    Text {
-                        width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                        text: historyPopup.evidence.message || "No live historical result."
-                    }
-                    Text {
-                        width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                        text: historyPopup.evidence.scope || "Cash-game evidence is not tournament advice."
-                    }
-                    Text {
-                        width: parent.width; color: "#f0d891"; font.pixelSize: 12; font.bold: true
-                        wrapMode: Text.WordWrap
-                        visible: !!historyPopup.evidence.current_state
-                        text: "YOUR CURRENT HOLDING AND PUBLIC CONTEXT\n"
-                            + kb.historicalContext(historyPopup.evidence.current_state)
-                    }
-                    Text {
-                        width: parent.width; color: "#a9c1da"; font.pixelSize: 12
-                        wrapMode: Text.WordWrap
-                        visible: historyPopup.evidence.status === "observations"
-                        text: {
-                            var h=historyPopup.evidence
-                            return "Matched across the full human cohort (76,187 decisions): "
-                                + h.matching_decisions + " observations, " + h.distinct_hands
-                                + " distinct hands, " + h.session_groups + " session groups, "
-                                + h.pseudonyms + " pseudonyms. Exact position/action-line shape: "
-                                + h.exact_line_count + ". Up to three nearest distinct-hand observations below; not a frequency estimate."
+                    id: historyBody
+                    width: historyScroll.availableWidth; spacing: 9
+                    Column {
+                        id: historicalSummary
+                        visible: historyPopup.page===0
+                        width: parent.width; spacing: 7
+                        Text {
+                            width: parent.width; color: "#f0d891"; font.pixelSize: 17; font.bold: true
+                            wrapMode: Text.WordWrap
+                            text: kb.cards(kb.advice.heroCodes) + " · " + (kb.advice.phase || "")
                         }
-                    }
-                    Text {
-                        width: parent.width; color: "#a9c1da"; font.pixelSize: 11
-                        wrapMode: Text.WordWrap
-                        text: "Matching requires the same hole-card ranks and suitedness, street, "
-                            + "position, live opponent positions, detailed made-hand/draw and betting-context features, "
-                            + "and pot, call, stack, opponent effective stacks and commitments within a 1.25 ratio. "
-                            + "Board ranks and bet amounts can differ; exact action-line shape is preferred. "
-                            + "This tolerance is an engineering filter, not validated tournament transfer. "
-                            + "No model probabilities, expert votes or recommended actions."
-                    }
-                    Repeater {
-                        model: historyPopup.evidence.examples || []
-                        delegate: Column {
-                            required property var modelData
-                            width: parent.width; spacing: 5
-                            Rectangle { width: parent.width; height: 1; color: "#556781" }
-                            Text {
-                                width: parent.width; color: "#b9f0d1"; font.bold: true; font.pixelSize: 13
-                                wrapMode: Text.WordWrap
-                                text: "Observed: " + modelData.action + " · "
-                                    + Number(modelData.paid_bb).toFixed(2) + " BB"
-                                    + (modelData.same_line ? " · same action-line shape" : " · generalized betting line")
-                            }
-                            Text {
-                                width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                                text: kb.historicalContext(modelData.state)
-                            }
-                            Text {
-                                width: parent.width; color: "#aebfd7"; font.pixelSize: 11
-                                wrapMode: Text.WordWrap
-                                text: modelData.actor + " (source pseudonym) · " + modelData.source_id
+                        EducationText {
+                            color: "#b9f0d1"; font.bold: true
+                            text: kb.historicalHeadline(historyPopup.evidence)
+                        }
+                        EducationText {
+                            visible: historyPopup.evidence.status==="observations"
+                            text: qsTr("%1 distinct hands · %2 sessions")
+                                .arg(historyPopup.evidence.distinct_hands || 0)
+                                .arg(historyPopup.evidence.session_groups || 0)
+                        }
+                        EducationText {
+                            visible: historyPopup.evidence.status==="unsupported_scope"
+                            text: qsTr("%1 dealt seats; corpus: 6").arg(historyPopup.evidence.dealt_seats || "?")
+                        }
+                        EducationText {
+                            text: qsTr("Cash-game evidence, not tournament advice.")
+                            color: "#a9c1da"; font.pixelSize: 11
+                        }
+                        RowLayout {
+                            width: parent.width
+                            TrainerButton {
+                                visible: historyPopup.examples.length>0
+                                Layout.fillWidth: true
+                                text: qsTr("Examples (%1)").arg(historyPopup.examples.length)
+                                onClicked: historyPopup.page=1
                             }
                             TrainerButton {
+                                Layout.fillWidth: true
+                                text: qsTr("Why? / Details")
+                                onClicked: historyPopup.page=2
+                            }
+                        }
+                    }
+                    Column {
+                        visible: historyPopup.page===1
+                        width: parent.width; spacing: 6
+                        EducationText {
+                            text: qsTr("Nearest distinct-hand observations; not an action recommendation.")
+                        }
+                        Repeater {
+                            model: historyPopup.page===1 ? historyPopup.examples : []
+                            delegate: TrainerButton {
+                                required property var modelData
+                                required property int index
                                 width: parent.width
-                                text: "OPEN SOURCE TRANSCRIPT"
-                                onClicked: Qt.openUrlExternally("https://github.com/uoftcprg/phh-dataset/blob/e47fbd5816372360bade4de5d712346fe1bb70f6/data/" + modelData.hand)
+                                text: modelData.state.hole.join(" ")+" · "+modelData.action+" · "+
+                                    Number(modelData.paid_bb).toFixed(2)+" BB"
+                                onClicked: { historyPopup.selectedExample=index; historyPopup.page=3 }
+                            }
+                        }
+                    }
+                    Column {
+                        visible: historyPopup.page===2
+                        width: parent.width; spacing: 9
+                        EducationText {
+                            text: historyPopup.evidence.message || qsTr("No live historical result.")
+                        }
+                        EducationText {
+                            text: historyPopup.evidence.scope || qsTr("Cash-game evidence is not tournament advice.")
+                        }
+                        EducationText {
+                            visible: !!historyPopup.evidence.current_state
+                            text: qsTr("CURRENT PUBLIC CONTEXT")+"\n"+kb.historicalContext(historyPopup.evidence.current_state)
+                        }
+                        EducationText {
+                            visible: historyPopup.evidence.status==="observations"
+                            text: qsTr("Full corpus: 76,187 human decisions. Exact action-line shape: %1. Pseudonyms: %2.")
+                                .arg(historyPopup.evidence.exact_line_count || 0)
+                                .arg(historyPopup.evidence.pseudonyms || 0)
+                        }
+                        EducationText {
+                            text: qsTr("Matching requires identical hole-card rank and suitedness class, street, position, opponent positions, detailed made-hand/draw and betting-context features. Pot, call, stack, opponent effective stacks and commitments must be within a 1.25 ratio. Board ranks and bet amounts can differ; exact action-line shape is preferred. The tolerance is an engineering filter, not validated tournament transfer. No probabilities or EV are inferred.")
+                        }
+                    }
+                    Column {
+                        visible: historyPopup.page===3 && !!historyPopup.selected
+                        width: parent.width; spacing: 9
+                        EducationText {
+                            color: "#b9f0d1"; font.bold: true
+                            text: historyPopup.selected ? qsTr("Observed: %1 · %2 BB")
+                                .arg(historyPopup.selected.action).arg(Number(historyPopup.selected.paid_bb).toFixed(2)) : ""
+                        }
+                        EducationText {
+                            text: historyPopup.selected ? (historyPopup.selected.same_line ?
+                                qsTr("Same action-line shape") : qsTr("Generalized betting line")) : ""
+                        }
+                        EducationText { text: historyPopup.selected ? kb.historicalContext(historyPopup.selected.state) : "" }
+                        EducationText {
+                            text: historyPopup.selected ? historyPopup.selected.actor+" · "+historyPopup.selected.source_id : ""
+                        }
+                        TrainerButton {
+                            width: parent.width
+                            enabled: !!historyPopup.selected
+                            text: qsTr("OPEN SOURCE TRANSCRIPT")
+                            onClicked: {
+                                if (historyPopup.selected)
+                                    Qt.openUrlExternally("https://github.com/uoftcprg/phh-dataset/blob/e47fbd5816372360bade4de5d712346fe1bb70f6/data/"+historyPopup.selected.hand)
                             }
                         }
                     }
