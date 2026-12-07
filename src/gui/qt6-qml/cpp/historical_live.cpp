@@ -37,7 +37,11 @@ struct Asset {
 QVariantMap historicalLiveObservations(const HistoricalLiveInput& input){
  const QString scope=QStringLiteral("Historical six-handed 100-BB cash-game observations against Pluribus; tournament applicability is unvalidated. Not advice, odds or EV.");
  auto unavailable=[&](const QString& status,const QString& message){return QVariantMap{{"status",status},{"message",message},{"scope",scope}};};
- if(input.seats.size()!=6)return unavailable("unsupported_scope","Six dealt seats required; smaller starting tables have no validated positional mapping.");
+ if(input.seats.size()!=6){
+  auto result=unavailable("unsupported_scope",QStringLiteral("This decision has %1 dealt seats. The corpus contains six-handed cash games; transfer between table sizes has not been validated.").arg(int(input.seats.size())));
+  result["dealt_seats"]=int(input.seats.size());
+  return result;
+ }
 #ifdef POKERTH_HISTORICAL_STUDY
  if(!QCoreApplication::instance()||QThread::currentThread()!=QCoreApplication::instance()->thread())return unavailable("unavailable","Historical service thread mismatch.");
  HistoricalSnapshot::Input x;
