@@ -28,4 +28,8 @@ A1/B4a interventions: zero. Deep-stack answer: C. Fold. All 15 decisions execute
 
 ## Reference answer
 
-Not yet disclosed at the time of this record. Preserve the blind results unchanged upon disclosure.
+C. Fold — confirmed by the user after the blind execution on 2026-12-07. The user also confirmed that the author reverses the Quiz 1 recommendation in view of the weaker holding and inferior position; the full printed explanation has not been supplied, so no verbatim rationale is claimed.
+
+## Disposition
+
+Agreement with reference at ordinary stack depths (20, 50, 100 BB). This is an action match, not evidence that the engine incorporates the loose-passive profile or models the author's reasoning. Retain as a negative control for future opponent-sensitive isolation-raising research, alongside PT-PF-001. No production strategy changes.
