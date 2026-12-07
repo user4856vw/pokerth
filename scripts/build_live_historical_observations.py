@@ -81,6 +81,59 @@ with (out/"live-observation-golden.jsonl").open("w") as gold:
             gold.write(json.dumps({"state":d,"exclude_hand":h,"matches":matches,"exact_line":strict},separators=(",",":"))+"\n")
             nonzero+=bool(matches);exact+=bool(strict);tot+=len(matches)
         report["diagnostic"][st]={"queries":len(rows),"nonzero":nonzero,"exact_line_nonzero":exact,"total_matches":tot}
+# Independent public transaction fixture generator, from original source
+# prefix and known forced bets. It never uses opponents' hole cards.
+positions=["SB","BB","UTG","HJ","CO","BTN"]
+actions={"fold":1,"check":2,"call":3,"bet":4,"raise":5}
+street_index={"preflop":0,"flop":1,"turn":2,"river":3}
+def code(c):return "dhsc".index(c[1])*13+"23456789TJQKA".index(c[0])
+def typed(d):
+    bb=10000
+    def chips(x):
+        y=round(x*bb)
+        if abs(x-y/bb)>1e-9:raise ValueError("noninteger chip unit")
+        return y
+    cash=[100*bb]*6;bet=[bb//2,bb,0,0,0,0];pot=sum(bet);live=[True]*6
+    cash=[c-b for c,b in zip(cash,bet)];street=0;journal=[]
+    for a in d["public_prefix"]:
+        if a[0]=="board":street+=1;bet=[0]*6;continue
+        p=positions.index(a[0]);paid=chips(a[2])
+        if paid>=cash[p]:raise ValueError("all-in")
+        journal.append({"seat":p,"street":street,"action":actions[a[1]],"paid":paid,"potBefore":pot,
+          "highestBefore":max(bet),"committedBefore":bet[p],"stackBefore":cash[p],"players":sum(live)})
+        cash[p]-=paid;bet[p]+=paid;pot+=paid
+        if a[1]=="fold":live[p]=False
+    hero=positions.index(d["position"])
+    if min(cash)<=0 or not live[hero] or sum(live)!=d["active_count"]:raise ValueError("unsupported")
+    if pot!=chips(d["pot_committed_bb"]) or cash[hero]!=chips(d["behind_bb"]) or max(bet)-bet[hero]!=chips(d["call_bb"]):raise ValueError("source geometry")
+    for o in d["opponents"]:
+        p=positions.index(o["position"])
+        if not live[p] or cash[p]!=chips(o["behind_bb"]) or bet[p]!=chips(o["street_committed_bb"]):raise ValueError("source seat")
+    # Rotate table order so hero has seat 0, as in actual GameHandler.
+    seat=lambda p:(p-hero)%6
+    seats=sorted([{"id":seat(p),"button":[2,3,0,0,0,1][p],"cash":cash[p],"committed":bet[p],"folded":not live[p]} for p in range(6)],key=lambda x:x["id"])
+    for a in journal:a["seat"]=seat(a["seat"])
+    return {"bb":bb,"street":street_index[d["street"]],"hero":0,"pot":pot,"price":chips(d["call_bb"]),"highest":max(bet),
+        "raiseLegal":d["legal_mask"][2],"journalValid":True,"hole":list(map(code,d["hole"])),"board":list(map(code,d["board"])),
+        "seats":seats,"actions":journal}
+with (out/"live-snapshot-golden.jsonl").open("w") as gold:
+    for st,rows in sample.items():
+        n=0
+        for id,d in rows:
+            try:input=typed(d)
+            except ValueError:continue
+            state={**d,"legal_mask":[True,True,d["legal_mask"][2]]}
+            # Query corpus including the source hand: engineering parity only.
+            k,e=compact(state)
+            matches=[]
+            for oid,blob in db.execute("SELECT id,state FROM observation WHERE street=? AND hole_class=? AND position=? AND active_count=? AND detailed=? ORDER BY id",(st,hole_class(state),state["position"],state["active_count"],k)):
+                if comparable(state,json.loads(zlib.decompress(blob))):matches.append(oid)
+            need(id in matches,"source self match")
+            gold.write(json.dumps({"input":input,"state":state,"matches":matches},separators=(",",":"))+"\\n")
+            n+=1
+            if n==12:break
+        need(n==12,"insufficient replayable fixtures")
+        report["diagnostic"][st]["typed_fixtures"]=n
 db.close();src.close()
 report.update(database_bytes=file.stat().st_size,sha256=hashlib.sha256(file.read_bytes()).hexdigest(),
               limitations="Descriptive cross-format matching; 25% symmetric ratio tolerance is an engineering choice, not validated tournament transfer. Diagnostic queries reuse development corpus but exclude source hand.")
