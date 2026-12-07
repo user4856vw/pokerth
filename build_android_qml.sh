@@ -97,6 +97,8 @@ ANDROID_BUILD_TOOLS_VERSION="${ANDROID_BUILD_TOOLS_VERSION:-${ANDROID_API_LEVEL}
 ANDROID_ABIS="${ANDROID_ABIS:-arm64-v8a armeabi-v7a x86_64 x86}"
 
 BUILD_TYPE="${BUILD_TYPE:-Release}"
+POKERTH_HISTORICAL_STUDY="${POKERTH_HISTORICAL_STUDY:-OFF}"
+case "$POKERTH_HISTORICAL_STUDY" in ON|OFF) ;; *) echo "Invalid historical study option" >&2; exit 1 ;; esac
 UNIVERSAL_APK="${UNIVERSAL_APK:-0}"
 DEBUG_SYMBOL_LEVEL="${DEBUG_SYMBOL_LEVEL:-FULL}"
 case "$DEBUG_SYMBOL_LEVEL" in
@@ -358,6 +360,9 @@ declare -a VCPKG_PORTS=(
   openssl
   protobuf
 )
+if [ "$POKERTH_HISTORICAL_STUDY" = ON ]; then
+  VCPKG_PORTS+=(sqlite3 zlib nlohmann-json)
+fi
 
 if [ ! -d "$VCPKG_DIR" ]; then
   log "Cloning vcpkg…"
@@ -434,6 +439,7 @@ for ABI in "${ABI_LIST[@]}"; do
   # must only bind symbols that exist on the oldest device we ship to.
   "$QT_HOST_PATH/bin/qt-cmake" -S "$SCRIPT_DIR" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+    -DPOKERTH_HISTORICAL_STUDY="$POKERTH_HISTORICAL_STUDY" \
     -DCMAKE_TOOLCHAIN_FILE="$VCPKG_DIR/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
     -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
