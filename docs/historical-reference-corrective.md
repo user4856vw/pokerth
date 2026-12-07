@@ -50,6 +50,9 @@ the actual current-holding reference requirement.
 
 ## Release policy
 
-No automatic merge or APK launch from the host gate. No production release
-until the real on-device acceptance checklist passes. Never declare feature
-acceptance from a successful build alone.
+No automatic merge or unapproved APK launch from the host gate. After explicit
+approval of an APK build, a single ARM64 build job may depend on the complete
+host gate succeeding, using the identical pinned trainer revision and the
+verified index from that run. Recheck ancestry and resource exclusions before
+packaging. No production release until real on-device acceptance passes. Never
+declare feature acceptance from a successful build alone.
