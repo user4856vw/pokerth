@@ -14,7 +14,8 @@ allowed={
 "scripts/build_live_historical_observations.py","scripts/audit_historical_integration_baseline.py",
 "scripts/verify_live_historical_apk.py",
 "docs/historical-reference-corrective.md",
-"src/gui/qt6-qml/cpp/historical_live.cpp","src/gui/qt6-qml/cpp/historical_live.h"}
+"src/gui/qt6-qml/cpp/historical_live.cpp","src/gui/qt6-qml/cpp/historical_live.h",
+"src/gui/qt6-qml/cpp/gamehandler.h"}
 changed=git("diff","--name-only",BASE,"HEAD").splitlines()
 need(all(p in allowed or p.startswith(("src/gui/qt6-qml/cpp/historical/","tests/kibitzer/historical_live/")) for p in changed),"unapproved baseline changes: "+str(changed))
 def read(p):return Path(p).read_text()
@@ -26,7 +27,20 @@ header="src/gui/qt6-qml/cpp/gamehandler.h"
 cpp="src/gui/qt6-qml/cpp/gamehandler.cpp"
 qml="src/gui/qt6-qml/components/KibitzerPanel.qml"
 need(read(page)==base(page) and 'autoTrialEnabled ? "STOP" : "AUTO"' in read(page),"AUTO/STOP regression")
-need(read(header)==base(header) and "kibitzerAutoplayStep()" in read(header),"autoplay API regression")
+# Exact allowed additions only: the new user preference and query API.
+header_additions=[
+    '\tQ_PROPERTY(int kibitzerHistoryPreference READ kibitzerHistoryPreference NOTIFY kibitzerHistoryPreferenceChanged)',
+    '\tint kibitzerHistoryPreference() const { return m_kibitzerHistoryPreference; }',
+    '\tQ_INVOKABLE bool kibitzerSetHistoryPreference(int requested);',
+    '\tQ_INVOKABLE QVariantMap kibitzerRequestHistoricalReference(const QString &context) const;',
+    '\tvoid kibitzerHistoryPreferenceChanged();',
+    '\tint m_kibitzerHistoryPreference = 0; // 0 undecided, 1 retain, 2 disabled',
+]
+header_text=read(header)
+for line in header_additions:
+    need(header_text.count(line+"\n")==1,"missing/duplicate history API: "+line)
+    header_text=header_text.replace(line+"\n","",1)
+need(header_text==base(header) and "kibitzerAutoplayStep()" in read(header),"unapproved header or autoplay API regression")
 need(segment(read(cpp),"QVariantMap GameHandler::kibitzerAutoplayStep()","QString GameHandler::kibitzerLiveContext()")==
      segment(base(cpp),"QVariantMap GameHandler::kibitzerAutoplayStep()","QString GameHandler::kibitzerLiveContext()"),"autoplay implementation changed")
 need(segment(read(qml),"    function sameContext(","    // Existing GUI event coalescing interval")==
@@ -37,8 +51,16 @@ for p in (qml,cpp,"src/gui/qt6-qml/cpp/kibitzer_progress.cpp","src/gui/qt6-qml/q
                 "PILOT CORPUS","RECORDED CASH-GAME STUDY","kibitzerRecordedCashCase","wsop2023-43-day5-nlhe"):
         need(old not in s,p+": old runtime pilot/fixture "+old)
 need("historicalLiveObservations(input)" in read(cpp) and "input.actions=journal.actions()" in read(cpp),"live journal not wired")
-need('out["historical"] = kibitzerHistoricalEvidence(' in read(cpp),"advice no longer queries live historical context")
+# Explicitly approved change: no historical query in advice or AUTO.
+need('out["historical"]' not in read(cpp),"eager historical query restored")
+request=segment(read(cpp),"QVariantMap GameHandler::kibitzerRequestHistoricalReference(","bool GameHandler::kibitzerSetPreflopConfig(")
+need(request.index("m_kibitzerHistoryPreference!=1")<request.index("kibitzerHistoricalEvidence("),"lookup before consent")
+need(request.count("kibitzerLiveContext()")>=2,"missing request context guards")
+need(read(cpp).count("kibitzerHistoricalEvidence(")==2,"unexpected historical caller")
+need('historicalReferencePreferenceV1' in read(cpp) and 'settings.sync()' in read(cpp),"missing preference persistence")
+need('kibitzerRequestHistoricalReference(context)' in read(qml) and 'visible: kb.historyPreference!==2' in read(qml),"missing on-demand or disabled UI guard")
+need('historyPopup.evidence=result' in read(qml) and 'evidence=({})' in read(qml),"missing explicit result lifecycle")
 need("executedJournalValid" in read(cpp) and "kibitzerLiveContext()!=context" in read(cpp),"staleness gate missing")
-need("historyPopup.evidence.current_state" in read(qml) and "historyPopup.evidence.examples" in read(qml),"GUI not live-result driven")
+need("historyPopup.evidence.current_state" in read(qml) and "readonly property var examples: evidence.examples" in read(qml),"GUI not live-result driven")
 need("pluribus-live-observations.sqlite" in read("src/gui/qt6-qml/CMakeLists.txt"),"full index missing")
 print("Baseline gate passed: "+BASE+"; "+str(len(changed))+" allowed changed files; AUTO page/API/implementation byte-identical; obsolete UI/runtime retired.")
