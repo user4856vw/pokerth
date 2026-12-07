@@ -32,7 +32,7 @@
 #include "kibitzer_aggression_logic.h"
 #include "kibitzer_betsizing_logic.h"
 #include "kibitzer_mc_config.h"
-#include "kibitzer_pro_matcher.h"
+#include "historical_live.h"
 #include "kibitzer_tournament_stats.h"
 #include <equitycalculator.h>
 #include <holecardsrange.h>
@@ -67,6 +67,7 @@
 #include <QEvent>
 #include <algorithm>
 #include <list>
+#include <limits>
 #include <exception>
 
 namespace
@@ -1239,220 +1240,39 @@ QVariantMap GameHandler::kibitzerBetSizingEstimate(
 }
 
 
-namespace {
-struct VerifiedPokerDecision {
-    KibitzerProHistory::Situation situation;
-    QVariantMap evidence;
-};
-struct VerifiedPokerCatalog {
-    std::vector<VerifiedPokerDecision> decisions;
-    QString error;
-    int hands = 0;
-};
-
-// Only bundled, pinned, schema-validated, attributed PHH transcriptions.
-// The MIT dataset repository does not give us rights to redistribute broadcast
-// footage; these are compact factual action annotations with original links.
-// Malformed or missing catalog: fail CLOSED, never generate fake examples.
-const VerifiedPokerCatalog &verifiedPokerCatalog() {
-    static const VerifiedPokerCatalog loaded = [] {
-        VerifiedPokerCatalog catalog;
-        QFile file(QStringLiteral(":/resources/verified_wsop23_nlhe.json"));
-        if (!file.open(QIODevice::ReadOnly)) {
-            catalog.error = QStringLiteral("Bundled verified hand catalog cannot be opened.");
-            return catalog;
-        }
-        QJsonParseError parseError;
-        const QJsonDocument doc=QJsonDocument::fromJson(file.readAll(),&parseError);
-        if (parseError.error!=QJsonParseError::NoError || !doc.isObject()) {
-            catalog.error=QStringLiteral("Verified catalog is malformed JSON.");
-            return catalog;
-        }
-        const QJsonObject root=doc.object();
-        const QString pinned=QStringLiteral("e47fbd5816372360bade4de5d712346fe1bb70f6");
-        if (root.value(QStringLiteral("schemaVersion")).toInt()!=1 ||
-            root.value(QStringLiteral("sourceRevision")).toString()!=pinned ||
-            root.value(QStringLiteral("catalogId")).toString() !=
-              QLatin1String("wsop2023-43-day5-nlhe")) {
-            catalog.error=QStringLiteral("Verified catalog revision/schema check failed.");
-            return catalog;
-        }
-        const QJsonArray items=root.value(QStringLiteral("decisions")).toArray();
-        if (items.size()!=88 || root.value(QStringLiteral("hands")).toInt()!=11) {
-            catalog.error=QStringLiteral("Historical catalog record count does not match manifest.");
-            return catalog;
-        }
-        QSet<QString> ids;
-        QSet<int> hands;
-        const QString pathPrefix=QStringLiteral("data/wsop/2023/43/5/");
-        const QString urlPrefix=QStringLiteral("https://github.com/uoftcprg/phh-dataset/blob/")
-            + pinned + QLatin1Char('/');
-        for (const QJsonValue &item : items) {
-            if (!item.isObject()) {catalog.error=QStringLiteral("Invalid historical record.");break;}
-            const QJsonObject o=item.toObject();
-            const QString id=o.value(QStringLiteral("id")).toString();
-            const QString player=o.value(QStringLiteral("player")).toString();
-            const QString path=o.value(QStringLiteral("sourcePath")).toString();
-            const QString url=o.value(QStringLiteral("sourceUrl")).toString();
-            const QString action=o.value(QStringLiteral("action")).toString();
-            const int hand=o.value(QStringLiteral("hand")).toInt(-1);
-            if (id.isEmpty() || ids.contains(id) || player.isEmpty() ||
-                hand<1 || hand>85 || !path.startsWith(pathPrefix) ||
-                !path.endsWith(QLatin1String(".phh")) ||
-                url!=urlPrefix+path ||
-                (action!=QLatin1String("FOLD") &&
-                 action!=QLatin1String("CHECK") &&
-                 action!=QLatin1String("CALL") &&
-                 action!=QLatin1String("BET/RAISE"))) {
-                catalog.error=QStringLiteral("Historical record provenance/action validation failed.");
-                break;
-            }
-            KibitzerProHistory::Situation h;
-            h.street=o.value(QStringLiteral("street")).toString().toStdString();
-            h.position=o.value(QStringLiteral("position")).toString().toStdString();
-            h.playersInHand=o.value(QStringLiteral("playersInHand")).toInt();
-            h.stackBB=o.value(QStringLiteral("stackBB")).toDouble(-1.0);
-            h.potBB=o.value(QStringLiteral("potBB")).toDouble(-1.0);
-            h.toCallBB=o.value(QStringLiteral("toCallBB")).toDouble(-1.0);
-            if (!KibitzerProHistory::setCards(
-                    h,o.value(QStringLiteral("hole")).toString().toStdString(),
-                      o.value(QStringLiteral("board")).toString().toStdString()) ||
-                !KibitzerProHistory::isValid(h)) {
-                catalog.error=QStringLiteral("Historical card or strategic context failed validation.");
-                break;
-            }
-            ids.insert(id);hands.insert(hand);
-            catalog.decisions.push_back({h,o.toVariantMap()});
-        }
-        if (!catalog.error.isEmpty() || catalog.decisions.size()!=88 ||
-            hands.size()!=11) {
-            catalog.decisions.clear();
-            if (catalog.error.isEmpty())
-                catalog.error=QStringLiteral("Historical manifest did not validate.");
-            return catalog;
-        }
-        catalog.hands=hands.size();
-        return catalog;
-    }();
-    return loaded;
-}
-} // namespace
-
 QVariantMap GameHandler::kibitzerHistoricalEvidence(
     const int hole[2], const int board[5], int boardSize,
     int opponents, int pot, int price) const
 {
-    QVariantMap result;
-    result["status"]=QStringLiteral("unavailable");
-    result["catalogId"]=QStringLiteral("wsop2023-43-day5-nlhe");
-    result["sourceHands"]=11;
-    result["sourceDecisions"]=88;
-    result["sourceType"]=QStringLiteral("verified historical transcription");
-    result["humanExpertVotes"]=0;
-    const auto &source=verifiedPokerCatalog();
-    if (!source.error.isEmpty()) {
-        result["status"]=QStringLiteral("catalog-error");
-        result["message"]=source.error;
-        return result;
-    }
-    if (!m_game || !isLocalGameRunning() || m_spectating ||
-        !isMyTurnToAct() || opponents<1)
-        return result;
+    Q_UNUSED(opponents); Q_UNUSED(pot); Q_UNUSED(price);
+    if (!m_game || !isLocalGameRunning() || m_spectating || !isMyTurnToAct() ||
+        kibitzerLiveContext().isEmpty())
+        return {{"status",QStringLiteral("unavailable")}};
     const auto hand=m_game->getCurrentHand();
-    if (!hand) return result;
     const auto seats=hand->getSeatsList();
-    if (!seats) return result;
-    int button=0,heroCash=-1,heroSet=0;
-    for (const auto &p : *seats)
-        if (p->getMyID()==0) {
-            button=p->getMyButton();
-            heroCash=p->getMyCash();
-            heroSet=p->getMySet();
-            break;
-        }
-    // Derive chip amounts from the engine at the decision, rather than
-    // relying on QML refresh order (m_totalPot/m_callAmount can be stale).
-    const auto boardState=hand->getBoard();
-    const auto bettingRound=hand->getCurrentBeRo();
-    if (heroCash<0 || !boardState || !bettingRound) return result;
-    pot=std::max(0,boardState->getPot()+boardState->getSets());
-    price=std::max(0,std::min(heroCash,bettingRound->getHighestSet()-heroSet));
-    const int bb=hand->getSmallBlind()*2;
-    if (bb<=0 || pot<=0) return result;
-    // PHH observations do not necessarily identify side-pot eligibility.
-    // Avoid a superficially similar hand when a live player is all-in.
-    if (heroCash<=price) {
-        result["status"]=QStringLiteral("unsupported-all-in");
-        result["message"]=QStringLiteral("Forced all-in: historical structural comparison withheld.");
-        return result;
-    }
-    const auto active=hand->getActivePlayerList();
-    if (active) for (const auto &p : *active) {
-        if (p->getMyAction()==PLAYER_ACTION_ALLIN) {
-            result["status"]=QStringLiteral("unsupported-all-in");
-            result["message"]=QStringLiteral("All-in/side-pot context not modeled by historical matching.");
-            return result;
-        }
-    }
-
-    KibitzerProHistory::Situation now;
-    now.street=boardSize==0?"preflop":boardSize==3?"flop":
-               boardSize==4?"turn":boardSize==5?"river":"unknown";
-    now.position=button==1?(opponents==1?"BTN/SB":"BTN"):
-                 button==2?"SB":button==3?"BB":"OTHER";
-    now.playersInHand=opponents+1;
-    now.stackBB=double(heroCash)/bb;
-    now.potBB=double(pot)/bb;
-    now.toCallBB=double(std::max(0,price))/bb;
-    if (!KibitzerProHistory::fromPokerth(now,hole,board,boardSize) ||
-        !KibitzerProHistory::isValid(now)) {
-        result["status"]=QStringLiteral("invalid-context");
-        return result;
-    }
-    struct Candidate {double score;bool close;QVariantMap record;};
-    std::vector<Candidate> candidates;
-    int closeCount=0;
-    for (const auto &historical : source.decisions) {
-        const auto match=KibitzerProHistory::compare(now,historical.situation);
-        if (!match.eligible) continue;
-        if (match.close) ++closeCount;
-        if (match.score<60) continue;
-        candidates.push_back({match.score,match.close,historical.evidence});
-    }
-    std::sort(candidates.begin(),candidates.end(),
-        [](const Candidate &a,const Candidate &b) {
-            if (a.score!=b.score) return a.score>b.score;
-            return a.record.value("id").toString()<b.record.value("id").toString();
-        });
-    QVariantList rows;
-    for (const auto &cand : candidates) {
-        if (rows.size()>=3) break;
-        QVariantMap row=cand.record;
-        row["similarity"]=cand.score;
-        row["close"]=cand.close;
-        row["comparison"]=cand.close
-            ? QStringLiteral("structural analogue; not proof of correct play")
-            : QStringLiteral("context only — not sufficiently similar");
-        rows.append(row);
-    }
-    result["status"]=closeCount>0
-        ? QStringLiteral("analogues")
-        : QStringLiteral("no-close-match");
-    result["closeCount"]=closeCount;
-    result["eligibleCount"]=static_cast<int>(candidates.size());
-    result["matches"]=rows;
-    result["message"]=closeCount>0
-        ? QStringLiteral("Source-linked historical decisions with comparable observable features.")
-        : QStringLiteral("No sufficiently close verified historical decision. "
-                         "Nearest structural context, if any, is not a recommendation.");
-    result["limitations"]=QStringLiteral(
-        "Eleven televised no-limit hands from a single 2023 WSOP mixed-game final. "
-        "Not a representative sample and not proof of optimal strategy. "
-        "Hole-card class, board texture, position, pot odds, stack depth, and "
-        "heads-up/multiway status are compared; full betting history, opponent "
-        "reads, future betting, ICM and payout pressure are NOT matched. "
-        "No invented votes, frequencies or confidence levels.");
-    return result;
+    const auto b=hand->getBoard();
+    const auto round=hand->getCurrentBeRo();
+    if(!seats||seats->empty()||!b||!round||seats->front()->getMyID()!=0)
+        return {{"status",QStringLiteral("unavailable")}};
+    if(hand->getSmallBlind()<=0||hand->getSmallBlind()>std::numeric_limits<int>::max()/2)
+        return {{"status",QStringLiteral("unsupported_context")}};
+    HistoricalLive::Snapshot snap;
+    snap.hole[0]=hole[0];snap.hole[1]=hole[1];
+    snap.board.assign(board,board+boardSize);
+    snap.street=int(hand->getCurrentRound());
+    snap.bb=hand->getSmallBlind()*2;
+    snap.pot=b->getPot()+b->getSets();
+    snap.high=round->getHighestSet();
+    snap.price=std::max(0,std::min(seats->front()->getMyCash(),snap.high-seats->front()->getMySet()));
+    snap.canRaise=m_maxRaiseAmount>snap.price&&!round->getFullBetRule();
+    const auto& journal=hand->publicDecisionJournal();
+    snap.journalValid=journal.valid();
+    for(const auto& p:*seats)
+        snap.seats.push_back({int(p->getMyID()),p->getMyButton(),p->getMyCash(),p->getMySet(),
+            p->getMyActiveStatus(),p->getMyAction()==PLAYER_ACTION_FOLD});
+    for(const auto& a:journal.actions())
+        snap.actions.push_back({a.seat,a.street,a.action,a.paid,a.potBefore,a.highestBefore,a.committedBefore,a.stackBefore,a.players});
+    return HistoricalLive::lookup(snap);
 }
 
 // A small, deliberately read-only teaching aid. Only public cards and the
@@ -2366,8 +2186,7 @@ QVariantMap GameHandler::kibitzerAdvice() const
     out["phase"] = m_phaseText;
     out["canRaise"] = m_maxRaiseAmount > 0;
     out["activeRanges"] = rangeRows;
-    // Real recorded WSOP actions, completely independent of opponent range
-    // assumptions. Never call this a professional vote or a GTO benchmark.
+    // Observed cash-game analogues, strictly separate from strategy and autoplay.
     out["historical"] = kibitzerHistoricalEvidence(
         hole,board,boardSize,opponents,pot,price);
     out["rangeStatus"] = anyCustom ? QStringLiteral("pending") : QStringLiteral("baseline");
@@ -2868,30 +2687,6 @@ void GameHandler::recordKibitzerAction(const QString &chosenAction, int amount)
     replayPacket.remove("betSizing");
     replayPacket.remove("historical");
     event["snapshot"] = replayPacket;
-    // Lightweight 30-day retrieval audit, captured before showing the future
-    // cards or evaluating the hand's outcome. No personal data leaves device.
-    const QVariantMap seen=estimate.value("historical").toMap();
-    if (seen.value("status").toString()==QLatin1String("analogues") ||
-        seen.value("status").toString()==QLatin1String("no-close-match")) {
-        const QVariantList examples=seen.value("matches").toList();
-        const QVariantMap first=examples.isEmpty()?QVariantMap():examples.first().toMap();
-        const bool comparable=first.value("close").toBool();
-        const QString actual=chosenAction==QLatin1String("CHECK/CALL")
-            ? (price==0?QStringLiteral("CHECK"):QStringLiteral("CALL"))
-            : chosenAction;
-        const QString observed=first.value("action").toString();
-        event["historicalEvidence"]=QVariantMap{
-            {QStringLiteral("catalogId"), seen.value("catalogId")},
-            {QStringLiteral("closeMatch"), comparable},
-            {QStringLiteral("matchId"), first.value("id")},
-            {QStringLiteral("matchAction"), observed},
-            {QStringLiteral("similarity"), first.value("similarity")},
-            {QStringLiteral("sameAction"), comparable &&
-                 observed==actual},
-            {QStringLiteral("actionComparable"), comparable &&
-                 actual!=QLatin1String("ALL-IN")}
-        };
-    }
     event["rating"] = rating;
     // An all-in CALL is not a preflop raise.
     event["aggressive"] = chosenAction == QLatin1String("BET/RAISE")
