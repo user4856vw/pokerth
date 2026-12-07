@@ -56,3 +56,44 @@ host gate succeeding, using the identical pinned trainer revision and the
 verified index from that run. Recheck ancestry and resource exclusions before
 packaging. No production release until real on-device acceptance passes. Never
 declare feature acceptance from a successful build alone.
+
+## Physical-device follow-up: progressive disclosure and tournament coverage
+
+Build 3001 failed functional acceptance: a six-dealt-seat restriction makes
+the reference unavailable at ordinary larger or smaller tournament tables,
+and the first popup repeats a long warning. Existing draw analysis is present
+but buried behind the equity explanation. A green native/packaging gate did not
+test these user paths.
+
+The user retains agency. No automatic navigation, explanation, source opening
+or historical recommendation. Main panel remains collapsed by default; the
+existing toolbar exposes HISTORY and, on flop/turn only, OUTS directly without
+adding another row. The first historical view shows current holding/street,
+one short result, counts if available, one short cash-vs-tournament qualifier,
+and explicit Examples / Why? controls. Only user navigation opens the evidence
+list, individual source transcript or technical rationale. Back and Close are
+available; opening a new decision resets the disclosure level. Preserve the
+existing stale-context guard and draw calculation semantics.
+
+Device acceptance includes portrait and landscape, matched and no-match
+decisions, short-table and larger-table diagnostics, opening/closing all
+levels, changed hand/street/context, direct OUTS on flop and turn, absence of
+preflop/river next-card outs, no hidden stale examples, no clipped controls.
+
+### Multi-table-size research remains open
+
+Do not silently re-label an arbitrary early position as UTG in a six-max
+dataset. Preserve actual dealt count, blind/button anchors, action order,
+number of players yet to act, live/folded/all-in states, betting line, stack
+geometry and exact hole class. Investigate explicitly labelled relative-
+position comparisons with six-handed observations where the same remaining
+decision opportunities exist. Early folds in a larger table and absent
+players in a smaller table are not automatically equivalent information.
+Measure coverage, abstraction loss and selection effects by table size and
+street; hold out source hands/session groups where applicable. A six-max
+corpus cannot validate prediction at ten-handed or heads-up tables by itself.
+No unsupported cross-format action probabilities or EV. Expand the corpus
+with suitable real observations where the six-max source cannot support
+useful comparisons. The currently committed GUI changes improve disclosure,
+not statistical coverage; the six-seat guard remains until the matching
+contract is justified. No APK launch for these UI changes alone.
