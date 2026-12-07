@@ -129,6 +129,7 @@ class GameHandler : public QObject
 	Q_PROPERTY(QVariantMap kibitzerProgress READ kibitzerProgress NOTIFY kibitzerProgressChanged)
 	Q_PROPERTY(QVariantList kibitzerOpponentRanges READ kibitzerOpponentRanges NOTIFY kibitzerRangesChanged)
 	Q_PROPERTY(int kibitzerMonteCarloRuns READ kibitzerMonteCarloRuns NOTIFY kibitzerMonteCarloRunsChanged)
+	Q_PROPERTY(int kibitzerHistoryPreference READ kibitzerHistoryPreference NOTIFY kibitzerHistoryPreferenceChanged)
 	Q_PROPERTY(int kibitzerThreeBetPercent READ kibitzerThreeBetPercent NOTIFY kibitzerPreflopConfigChanged)
 	Q_PROPERTY(int kibitzerShortStackAdjustment READ kibitzerShortStackAdjustment NOTIFY kibitzerPreflopConfigChanged)
 	Q_PROPERTY(QVariantList players READ players NOTIFY playersChanged)
@@ -250,6 +251,9 @@ public:
 	Q_INVOKABLE QVariantMap kibitzerAutoplayStep();
 	int kibitzerMonteCarloRuns() const { return m_kibitzerMonteCarloRuns; }
 	Q_INVOKABLE bool kibitzerSetMonteCarloRuns(int requested);
+	int kibitzerHistoryPreference() const { return m_kibitzerHistoryPreference; }
+	Q_INVOKABLE bool kibitzerSetHistoryPreference(int requested);
+	Q_INVOKABLE QVariantMap kibitzerRequestHistoricalReference(const QString &context) const;
 	int kibitzerThreeBetPercent() const { return m_kibitzerThreeBetPercent; }
 	int kibitzerShortStackAdjustment() const { return m_kibitzerShortStackAdjustment; }
 	Q_INVOKABLE bool kibitzerSetPreflopConfig(int threeBetPercent, int shortStackAdjustment);
@@ -526,6 +530,7 @@ signals:
 	void kibitzerReviewChanged();
 	void kibitzerRangesChanged();
 	void kibitzerMonteCarloRunsChanged();
+	void kibitzerHistoryPreferenceChanged();
 	void kibitzerPreflopConfigChanged();
 	void playersChanged();
 	void potChanged();
@@ -693,6 +698,7 @@ private:
 	// User-specified hypotheses by local seat ID; never inferred from hidden bot cards.
 	// Reset for each newly started local table, retained across its hands.
 	int m_kibitzerMonteCarloRuns = 2500; // user preference; separate from training-history archive
+	int m_kibitzerHistoryPreference = 0; // 0 undecided, 1 retain, 2 disabled
 	int m_kibitzerThreeBetPercent = 6;   // ~6.03% of 1326 two-card combinations
 	int m_kibitzerShortStackAdjustment = 0; // -10, 0, +10 percentage points
 	QHash<int, QString> m_kibitzerManualRanges;
