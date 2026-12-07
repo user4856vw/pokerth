@@ -226,7 +226,7 @@ Rectangle {
                        kb.councilExplanation(a.council))
     }
     function historicalHeadline() {
-        var a = currentAdvice()
+        var a = advicePending ? null : advice
         if (!a || !kb.myTurnNow) return "CASH ANALOGUES · awaiting current decision"
         var h = a.historical || {}
         if (h.status === "cash_analogue")
@@ -994,7 +994,7 @@ Rectangle {
                         width: parent.width; color: "#d8e5f5"; font.pixelSize: 12
                         wrapMode: Text.WordWrap
                         text: {
-                            var a = kb.currentAdvice()
+                            var a = kb.advicePending || !kb.myTurnNow ? null : kb.advice
                             if (!a || !kb.myTurnNow) return "Waiting for a current decision."
                             var h = a.historical || {}
                             return "Your current cards: " + a.hero + "\n" +
@@ -1005,7 +1005,7 @@ Rectangle {
                         width: parent.width; color: "#a9c1da"; font.pixelSize: 12
                         wrapMode: Text.WordWrap
                         text: {
-                            var a = kb.currentAdvice()
+                            var a = kb.advicePending || !kb.myTurnNow ? null : kb.advice
                             var h = a && a.historical || {}
                             var d = h.state
                             if (!d) return ""
@@ -1020,7 +1020,7 @@ Rectangle {
                         width: parent.width; color: "#b9f0d1"; font.pixelSize: 13
                         wrapMode: Text.WordWrap
                         text: {
-                            var a = kb.currentAdvice()
+                            var a = kb.advicePending || !kb.myTurnNow ? null : kb.advice
                             var h = a && a.historical || {}
                             if (h.status !== "cash_analogue") return ""
                             var c = h.direct_action_counts
@@ -1039,7 +1039,7 @@ Rectangle {
                     }
                     Repeater {
                         model: {
-                            var a = kb.currentAdvice()
+                            var a = kb.advicePending || !kb.myTurnNow ? null : kb.advice
                             var h = a && a.historical || {}
                             return h.status === "cash_analogue" ? h.examples : []
                         }
