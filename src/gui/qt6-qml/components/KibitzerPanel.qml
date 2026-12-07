@@ -95,7 +95,7 @@ Rectangle {
     property bool expanded: false
     property bool openRequested: false
     readonly property bool editingRestore: restoreArea.activeFocus || exportFrom.activeFocus || exportUntil.activeFocus
-    readonly property bool popupOpen: explanationPopup.visible || progressPopup.visible || rangePopup.visible || betPopup.visible || mcPopup.visible || historyPopup.visible || preflopPopup.visible
+    readonly property bool popupOpen: explanationPopup.visible || progressPopup.visible || rangePopup.visible || betPopup.visible || mcPopup.visible || historyPopup.visible || historyPreferencePopup.visible || preflopPopup.visible
     property var rangePlayers: []
     property string rangeFeedback: ""
     property string betFeedback: ""
@@ -224,6 +224,36 @@ Rectangle {
         if (!a) return
         kb.explainLive("Model cross-check — correlated analytical evidence",
                        kb.councilExplanation(a.council))
+    }
+    readonly property int historyPreference: GameTable ? GameTable.kibitzerHistoryPreference : 0
+    function requestHistory() {
+        if (historyPreference===0) {
+            historyPreferencePopup.openForDecision=true
+            historyPreferencePopup.open()
+            return
+        }
+        if (historyPreference!==1) return
+        var a=currentAdvice()
+        if (!a || !GameTable) return
+        var context=a.liveContext
+        var result=GameTable.kibitzerRequestHistoricalReference(context)
+        if (!sameContext(context,GameTable.kibitzerLiveContext()) || historyPreference!==1
+            || result.status==="stale" || result.status==="disabled") return
+        historyPopup.evidence=result
+        historyPopup.open()
+    }
+    function chooseHistoryPreference(preference) {
+        if (!GameTable || !GameTable.kibitzerSetHistoryPreference(preference)) {
+            historyPreferencePopup.feedback=qsTr("Could not save your preference. Try again.")
+            return
+        }
+        var showNow=historyPreferencePopup.openForDecision && preference===1
+        historyPreferencePopup.close()
+        if (preference!==1 && historyPopup.visible) historyPopup.close()
+        if (showNow) requestHistory()
+    }
+    onHistoryPreferenceChanged: {
+        if (historyPreference!==1 && historyPopup.visible) historyPopup.close()
     }
     function historicalHeadline(h) {
         if (!kb.myTurnNow || kb.advicePending) return qsTr("No current decision")
@@ -781,11 +811,13 @@ Rectangle {
             }
         }
         Row {
+            id: historyToolbar
+            readonly property int visibleCount: 1 + (historyControl.visible?1:0) + (directOuts.visible?1:0)
             width: parent.width
             height: 25
             spacing: 6
             Rectangle {
-                width: (parent.width-(directOuts.visible?12:6))/(directOuts.visible?3:2)
+                width: (parent.width-6*(historyToolbar.visibleCount-1))/historyToolbar.visibleCount
                 height: 24
                 radius: 5
                 color: "#293d54"
@@ -803,7 +835,9 @@ Rectangle {
                 MouseArea { anchors.fill: parent; onClicked: mcPopup.open() }
             }
             Rectangle {
-                width: (parent.width-(directOuts.visible?12:6))/(directOuts.visible?3:2)
+                id: historyControl
+                visible: kb.historyPreference!==2
+                width: (parent.width-6*(historyToolbar.visibleCount-1))/historyToolbar.visibleCount
                 height: 24
                 radius: 5
                 color: "#293d54"
@@ -817,11 +851,11 @@ Rectangle {
                     color: "#b9f0d1"
                     font.pixelSize: 11; font.bold: true
                 }
-                MouseArea { anchors.fill: parent; onClicked: { if (kb.currentAdvice()) historyPopup.open() } }
+                MouseArea { anchors.fill: parent; onClicked: kb.requestHistory() }
             }
             Rectangle {
                 id: directOuts
-                width: (parent.width-12)/3
+                width: (parent.width-6*(historyToolbar.visibleCount-1))/historyToolbar.visibleCount
                 height: 24
                 radius: 5
                 color: "#293d54"
@@ -1003,6 +1037,62 @@ Rectangle {
     }
 
     Popup {
+        id: historyPreferencePopup
+        parent: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        x: Math.max(8,(parent.width-width)/2)
+        y: Math.max(8,(parent.height-height)/2)
+        width: Math.min(440,parent.width-16)
+        padding: 12
+        property bool openForDecision: false
+        property string feedback: ""
+        onAboutToShow: feedback=""
+        background: Rectangle { radius: 13; color: "#1c2636"; border.color: "#94a9ca" }
+        ColumnLayout {
+            width: parent.width; spacing: 9
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true; color: "#f0d891"; font.bold: true; font.pixelSize: 15
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Historical references")
+                }
+                TrainerButton { text: qsTr("Close"); onClicked: historyPreferencePopup.close() }
+            }
+            Text {
+                Layout.fillWidth: true; color: "#d8e5f5"; font.pixelSize: 12
+                wrapMode: Text.WordWrap
+                text: qsTr("These are human observations from six-handed cash games, not optimal play or validated tournament advice. Matches may be sparse or unavailable. Use them only when you want a comparison.")
+            }
+            Text {
+                Layout.fillWidth: true; color: "#a9c1da"; font.pixelSize: 11
+                wrapMode: Text.WordWrap
+                text: qsTr("Your choice is saved on this device. Change it later in the MC / preferences panel.")
+            }
+            Text {
+                visible: historyPreferencePopup.feedback!==""
+                Layout.fillWidth: true; color: "#ffb3b3"; font.pixelSize: 12
+                wrapMode: Text.WordWrap; text: historyPreferencePopup.feedback
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                TrainerButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Disable")
+                    onClicked: kb.chooseHistoryPreference(2)
+                }
+                TrainerButton {
+                    Layout.fillWidth: true
+                    text: qsTr("Retain")
+                    onClicked: kb.chooseHistoryPreference(1)
+                }
+            }
+        }
+    }
+
+    Popup {
         id: historyPopup
         parent: Overlay.overlay
         modal: true
@@ -1019,13 +1109,12 @@ Rectangle {
         property int page: 0 // 0 summary; 1 examples; 2 explanation; 3 individual example
         property int selectedExample: -1
         onAboutToShow: { page=0; selectedExample=-1 }
-        onClosed: { page=0; selectedExample=-1 }
+        onClosed: { page=0; selectedExample=-1; evidence=({}) }
         onPageChanged: {
             if (historyScroll && historyScroll.contentItem)
                 historyScroll.contentItem.contentY = 0
         }
-        readonly property var evidence: kb.myTurnNow && !kb.advicePending && kb.advice.status === "ready"
-            ? (kb.advice.historical || {}) : ({})
+        property var evidence: ({})
         readonly property var examples: evidence.examples || []
         readonly property var selected: selectedExample >= 0 && selectedExample < examples.length
             ? examples[selectedExample] : null
@@ -1384,6 +1473,16 @@ Rectangle {
                 Layout.fillWidth: true
                 text: "Apply " + Number(mcRunsSlider.value).toFixed(0) + " runs"
                 onClicked: kb.applyMonteCarloRuns()
+            }
+            TrainerButton {
+                Layout.fillWidth: true
+                text: qsTr("Historical references: %1").arg(kb.historyPreference===1 ?
+                    qsTr("On") : kb.historyPreference===2 ? qsTr("Off") : qsTr("Not decided"))
+                onClicked: {
+                    historyPreferencePopup.openForDecision=false
+                    mcPopup.close()
+                    historyPreferencePopup.open()
+                }
             }
         }
     }
