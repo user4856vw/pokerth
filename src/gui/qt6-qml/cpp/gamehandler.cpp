@@ -4,6 +4,7 @@
  *****************************************************************************/
 
 #include "gamehandler.h"
+#include "historical_cash_study.h"
 #include "chattranslator.h"
 #include "chatemotes.h"
 #include "gui/chat_emote_shortcuts.h"
@@ -1412,6 +1413,15 @@ QVariantMap GameHandler::kibitzerHistoricalEvidence(
 
 // A small, deliberately read-only teaching aid. Only public cards and the
 // human player's cards are used. Not available in online games.
+QVariantMap GameHandler::kibitzerRecordedCashCase(int index) const
+{
+    // Never use the live tournament, engine player objects, or opponent cards
+    // as input to the historical cash service.
+    if (!isLocalGameRunning() || m_spectating)
+        return {{"status", QStringLiteral("unavailable")}};
+    return HistoricalCashStudy::recordedCase(index);
+}
+
 QVariantMap GameHandler::kibitzerAdvice() const
 {
     QVariantMap out;
