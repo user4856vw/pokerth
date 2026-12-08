@@ -1,0 +1,73 @@
+name: LN-P3 side-pot reconstruction
+on:
+  push:
+    branches: [research/lesnoy-natanson-p0-p3]
+    paths: ['.github/workflows/ln-p3-sidepot.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run public-only side-pot decision fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >/tmp/ln3.cpp <<'CPP'
+          #define KIBITZER_FACTORIAL_AB
+          #define KIBITZER_V117
+          #define KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
+          #include "benchmark_v116_preflop_frequency_discovery.cpp"
+          int card(std::string s){
+            return int(std::string("23456789TJQKA").find(s[0]))+13*int(std::string("dhsc").find(s[1]));
+          }
+          Table init(unsigned seed,int n,int bb,int dealer,int street,std::string a,std::string b,std::initializer_list<std::string> board){
+            Table t(seed,116);t.logging=false;t.abMode=3;t.applyExactPolicy=true;t.bb=bb;t.high=0;t.inc=bb;t.street=street;
+            t.dealer=dealer;t.sb=n==2?dealer:(dealer+1)%n;t.bbi=n==2?1-dealer:(dealer+2)%n;
+            t.deck.fill(-1);t.deck[0]=card(a);t.deck[1]=card(b);t.board.fill(-1);
+            int k=0;for(auto c:board)t.board[k++]=card(c);
+            if(k!=street+2)throw std::runtime_error("invalid street");
+            for(int i=0;i<10;i++){auto& q=t.p[i];q.cash=i<n?1000000:0;q.set=q.total=q.action=0;q.actedAt=-1;q.live=i<n;q.raised=q.paidRiver=false;}
+            return t;
+          }
+          void payOld(Table& t,int seat,int amount){t.pay(seat,amount);t.p[seat].set=0;}
+          void act(Table& t,int i,int action,int paid){
+            auto& q=t.p[i];t.hist.push_back({i,t.street,action,paid,t.pot(),t.high,q.set,q.cash,t.live()});
+            t.pay(i,paid);if(action>=4){t.inc=std::max(t.bb,q.set-t.high);t.high=q.set;q.raised=true;}
+            q.action=action;q.actedAt=t.high;
+          }
+          void nextStreet(Table& t){++t.street;t.high=0;t.inc=t.bb;for(auto& q:t.p){q.set=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}}
+          const char* name(Action a){switch(a){case Action::Fold:return "FOLD";case Action::Call:return "CALL";case Action::Raise:return "RAISE";case Action::Check:return "CHECK";default:return "OTHER";}}
+          void run(std::string label,Table t,unsigned seed){
+            if(t.live()<2||!t.p[0].live||t.p[0].cash<=0)throw std::runtime_error("invalid state");
+            for(int i=2;i<52;i++)if(t.deck[i]!=-1)throw std::runtime_error("private or future card visible");
+            for(int i=t.street+2;i<5;i++)if(t.board[i]!=-1)throw std::runtime_error("future board visible");
+            const auto d=t.hero(seed);
+            std::cout<<"LN-P3 "<<label<<" seed="<<seed<<" pot="<<t.pot()<<" price="<<t.price(0)<<" stack="<<t.p[0].cash<<" action="<<name(d.action)<<" amount="<<d.amount<<" reason="<<d.reason<<'\n';
+          }
+          int main(){
+            HandEvaluator::init();
+            for(unsigned seed:{101u,202u,303u}){
+              for(int stack:{500,1000,2000}){
+                // Source gives approximate pot 500, initial bet/call 50, third player
+                // all-in to 250, hero owes 200. Board and prior equal contributions
+                // are synthetic. Hero OOP, has turn nuts, no opponent cards provided.
+                auto t=init(seed,3,10,2,2,"Js","Ts",{"9c","8d","7h","2s"});
+                t.p[0].cash=t.p[1].cash=stack;t.p[2].cash=300;
+                for(int i=0;i<3;i++)payOld(t,i,50);
+                act(t,0,4,50);act(t,1,3,50);act(t,2,6,250);
+                if(t.pot()!=500||t.price(0)!=200||t.p[2].cash!=0||t.minRaise(0)!=400)
+                    throw std::runtime_error("invalid side-pot reconstruction");
+                run("H05-turn-stack"+std::to_string(stack),t,seed);
+              }
+            }
+          }
+          CPP
+          g++ -std=c++20 -O2 -I tests/kibitzer -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            /tmp/ln3.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/ln3
+          /tmp/ln3 | tee ln-p3-results.txt
+          cat ln-p3-results.txt >> "$GITHUB_STEP_SUMMARY"
