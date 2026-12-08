@@ -1,0 +1,104 @@
+name: LN-P3 historical scenario pilot
+on:
+  push:
+    branches: [research/lesnoy-natanson-p0-p3]
+    paths: ['.github/workflows/ln-p3.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run public-only decision fixtures and exact offline audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >/tmp/ln3.cpp <<'CPP'
+          #define KIBITZER_FACTORIAL_AB
+          #define KIBITZER_V117
+          #define KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
+          #include "benchmark_v116_preflop_frequency_discovery.cpp"
+          int card(std::string s){
+            return int(std::string("23456789TJQKA").find(s[0]))+13*int(std::string("dhsc").find(s[1]));
+          }
+          Table init(unsigned seed,int n,int bb,int dealer,int street,std::string a,std::string b,std::initializer_list<std::string> board){
+            Table t(seed,116);t.logging=false;t.abMode=3;t.applyExactPolicy=true;t.bb=bb;t.high=0;t.inc=bb;t.street=street;
+            t.dealer=dealer;t.sb=n==2?dealer:(dealer+1)%n;t.bbi=n==2?1-dealer:(dealer+2)%n;
+            t.deck.fill(-1);t.deck[0]=card(a);t.deck[1]=card(b);t.board.fill(-1);
+            int k=0;for(auto c:board)t.board[k++]=card(c);
+            if(k!=street+2)throw std::runtime_error("invalid street");
+            for(int i=0;i<10;i++){auto& q=t.p[i];q.cash=i<n?1000000:0;q.set=q.total=q.action=0;q.actedAt=-1;q.live=i<n;q.raised=q.paidRiver=false;}
+            return t;
+          }
+          void payOld(Table& t,int seat,int amount){t.pay(seat,amount);t.p[seat].set=0;}
+          void act(Table& t,int i,int action,int paid){
+            auto& q=t.p[i];t.hist.push_back({i,t.street,action,paid,t.pot(),t.high,q.set,q.cash,t.live()});
+            t.pay(i,paid);if(action>=4){t.inc=std::max(t.bb,q.set-t.high);t.high=q.set;q.raised=true;}
+            q.action=action;q.actedAt=t.high;
+          }
+          void nextStreet(Table& t){++t.street;t.high=0;t.inc=t.bb;for(auto& q:t.p){q.set=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}}
+          const char* name(Action a){switch(a){case Action::Fold:return "FOLD";case Action::Call:return "CALL";case Action::Raise:return "RAISE";case Action::Check:return "CHECK";default:return "OTHER";}}
+          void run(std::string label,Table t,unsigned seed){
+            if(t.live()<2||!t.p[0].live||t.p[0].cash<=0)throw std::runtime_error("invalid state");
+            for(int i=2;i<52;i++)if(t.deck[i]!=-1)throw std::runtime_error("private or future card visible");
+            for(int i=t.street+2;i<5;i++)if(t.board[i]!=-1)throw std::runtime_error("future board visible");
+            const auto d=t.hero(seed);
+            std::cout<<"LN-P3 "<<label<<" seed="<<seed<<" pot="<<t.pot()<<" price="<<t.price(0)<<" stack="<<t.p[0].cash<<" action="<<name(d.action)<<" amount="<<d.amount<<" reason="<<d.reason<<'\n';
+          }
+          int main(){
+            HandEvaluator::init();
+            // Offline exact audit only. Opponent's known cards NEVER enter Table.
+            int h[7]={card("Jh"),card("Th"),card("Qh"),card("8c"),card("7h"),card("Ad")};
+            int v[7]={card("Ks"),card("Qd"),h[2],h[3],h[4],h[5]};
+            int w=0,tie=0,l=0;
+            for(int c=0;c<52;c++){
+              if(std::find(h,h+6,c)!=h+6||std::find(v,v+2,c)!=v+2)continue;
+              h[6]=v[6]=c;auto a=HandEvaluator::value(h),b=HandEvaluator::value(v);w+=a>b;tie+=a==b;l+=a<b;
+            }
+            std::cout<<"LN-EXACT JTs wins="<<w<<" ties="<<tie<<" losses="<<l<<'\n';
+            if(w!=14||tie!=0||l!=30)throw std::runtime_error("unexpected exact river result");
+            for(unsigned seed:{101u,202u,303u}){
+              // LN-H01: source flop check/bet/call, turn lead. All monetary values synthetic.
+              for(int bet:{250,500,1000}){
+                auto t=init(seed,2,100,1,1,"Jh","Th",{"Qh","8c","7h"});
+                t.p[0].cash=t.p[1].cash=10000;
+                payOld(t,0,500);payOld(t,1,500);
+                act(t,0,2,0);act(t,1,4,bet);act(t,0,3,bet);
+                nextStreet(t);t.board[3]=card("Ad");
+                run("H01-turn-bet"+std::to_string(bet),t,seed);
+              }
+              // LN-H02: source Ungar flop decision. Unknown suits and blind size synthetic.
+              // Assume each contributes half of 30k preflop. Starting stacks as source.
+              for(auto board: {std::initializer_list<std::string>{"Ac","2d","7h"},std::initializer_list<std::string>{"As","2d","7h"}}){
+                auto t=init(seed,2,1000,1,1,"4s","5s",board);
+                t.p[0].cash=497500;t.p[1].cash=232500;
+                payOld(t,0,15000);payOld(t,1,15000);act(t,0,2,0);act(t,1,4,17000);
+                run("H02-flop-"+*board.begin(),t,seed);
+              }
+              // LN-H03: Baldwin turn bluff. Prior pot 32k + both 30k flop.
+              // Hero OOP per source; 145k/275k approximate stacks; assume split preflop pot.
+              {
+                auto t=init(seed,2,1000,1,1,"Th","9h",{"Qd","4d","3c"});
+                t.p[0].cash=145000;t.p[1].cash=275000;
+                payOld(t,0,16000);payOld(t,1,16000);act(t,0,4,30000);act(t,1,3,30000);
+                nextStreet(t);t.board[3]=card("Ad");run("H03-turn",t,seed);
+              }
+              // LN-H04: Brunson QQ vs public aggression. Suits, turn card, amounts synthetic.
+              // Hero IP, opponent OOP. Range history incomplete: no invented personal profile.
+              for(int bet:{4000,8000,14000}){
+                auto t=init(seed,2,200,0,1,"Qs","Qh",{"Jc","5d","2h"});
+                t.p[0].cash=20000;t.p[1].cash=50000;
+                payOld(t,0,2000);payOld(t,1,2000);act(t,1,4,4000);act(t,0,3,4000);
+                nextStreet(t);t.board[3]=card("8s");act(t,1,4,bet);run("H04-turn-bet"+std::to_string(bet),t,seed);
+              }
+            }
+          }
+          CPP
+          g++ -std=c++20 -O2 -I tests/kibitzer -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            /tmp/ln3.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/ln3
+          /tmp/ln3 | tee ln-p3-results.txt
+          cat ln-p3-results.txt >> "$GITHUB_STEP_SUMMARY"
