@@ -1,0 +1,79 @@
+name: LN-P0 P3 bounded audit
+on:
+  push:
+    branches: [research/lesnoy-natanson-p0-p3]
+    paths: ['.github/workflows/ln-p0-p3.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile unchanged PokerTH evaluator and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          cat >/tmp/ln.cpp <<'CPP'
+          #include "handevaluator.h"
+          #include <algorithm>
+          #include <random>
+          #include <string>
+          #include <iostream>
+          #include <cmath>
+          #include <stdexcept>
+          using namespace std;
+          int main(){
+            HandEvaluator::init();
+            constexpr int N=20000;
+            const string ranks="23456789TJQKA";
+            mt19937 rng(20261209);
+            cout<<"players,hand,n,win,tie,share,se\n";
+            for(int n=2;n<=6;n++)for(int a=12;a>=0;a--)for(int b=a;b>=0;b--)for(int s=0;s<=(a!=b);s++){
+              int h1=a,h2=b+(s?0:13);string key;key+=ranks[a];key+=ranks[b];if(a!=b)key+=s?'s':'o';
+              int deck[50],z=0;for(int c=0;c<52;c++)if(c!=h1&&c!=h2)deck[z++]=c;
+              long wins=0,ties=0;double sum=0,sq=0;
+              for(int i=0;i<N;i++){
+                for(int j=0;j<5+2*(n-1);j++){uniform_int_distribution<int>d(j,49);swap(deck[j],deck[d(rng)]);}
+                int c[7]={h1,h2};for(int j=0;j<5;j++)c[j+2]=deck[j];
+                auto hero=HandEvaluator::value(c),best=hero;int count=1;
+                for(int p=1;p<n;p++){c[0]=deck[5+2*(p-1)];c[1]=deck[6+2*(p-1)];auto v=HandEvaluator::value(c);if(v>best){best=v;count=1;}else if(v==best)count++;}
+                if(hero==best){wins+=count==1;ties+=count>1;double x=1.0/count;sum+=x;sq+=x*x;}
+              }
+              double mean=sum/N;cout<<n<<','<<key<<','<<N<<','<<wins<<','<<ties<<','<<mean<<','<<sqrt(max(0.0,(sq/N-mean*mean)/(N-1)))<<'\n';
+            }
+          }
+          CPP
+          g++ -std=c++20 -O3 -I src/engine/local_engine /tmp/ln.cpp src/engine/local_engine/handevaluator.cpp -o /tmp/ln
+          /tmp/ln > results/pokerth.csv
+          python - <<'PY'
+          import csv,math
+          p=list(csv.DictReader(open('tests/kibitzer/lesnoy_natanson/historical.csv')))
+          s=list(csv.DictReader(open('results/pokerth.csv')))
+          assert len(p)==len(s)==845
+          d={(int(x['players']),x['hand']):x for x in s}
+          assert len(d)==845
+          with open('results/comparison.csv','w') as f:
+              w=csv.writer(f);w.writerow(['players','hand','published_pct','equity_pct','win_pct','win_or_tie_pct','se_pp','delta_pp'])
+              for x in p:
+                  n=int(x['players']);h=x['hand'];a=d[n,h];v=float(x['published_pct']);eq=100*float(a['share']);m=int(a['n']);w.writerow([n,h,v,eq,100*int(a['win'])/m,100*(int(a['win'])+int(a['tie']))/m,100*float(a['se']),v-eq])
+          for n in range(2,7):
+              rows=[x for x in p if int(x['players'])==n]
+              wt=lambda h:6 if len(h)==2 else 4 if h.endswith('s') else 12
+              a=sum(wt(x['hand'])*float(x['published_pct']) for x in rows)/1326
+              b=sum(wt(x['hand'])*float(d[n,x['hand']]['share'])*100 for x in rows)/1326
+              c=sum(wt(x['hand'])*int(d[n,x['hand']]['win'])*100/int(d[n,x['hand']]['n']) for x in rows)/1326
+              e=sum(wt(x['hand'])*(int(d[n,x['hand']]['win'])+int(d[n,x['hand']]['tie']))*100/int(d[n,x['hand']]['n']) for x in rows)/1326
+              rmse=math.sqrt(sum((float(x['published_pct'])-100*float(d[n,x['hand']]['share']))**2 for x in rows)/169)
+              print(f'LN-P0 N={n} historical={a:.4f} equity={b:.4f} win={c:.4f} win_or_tie={e:.4f} rmse={rmse:.4f}')
+              for h in ['AA','A7o','A2o','87s','65s','54s','43s']:
+                  x=next(x for x in rows if x['hand']==h)
+                  print(f'LN-CELL {n} {h} old={x["published_pct"]} new={100*float(d[n,h]["share"]):.3f} se={100*float(d[n,h]["se"]):.3f}')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ln-p0-comparison
+          path: results/
+          retention-days: 30
