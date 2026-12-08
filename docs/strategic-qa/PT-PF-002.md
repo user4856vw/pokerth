@@ -26,9 +26,28 @@ Verified job output: https://github.com/user4856vw/pokerth/actions/runs/47938717
 
 A1/B4a interventions: zero. Deep-stack answer: C. Fold. All 15 decisions executed. No claim that these are optimal decisions.
 
-## Reference answer
+## Reference answer (verbatim transcription, pp. 317–318)
 
-C. Fold — confirmed by the user after the blind execution on 2026-12-07. The user also confirmed that the author reverses the Quiz 1 recommendation in view of the weaker holding and inferior position; the full printed explanation has not been supplied, so no verbatim rationale is claimed.
+Answer: C. You should fold. Even though your hand might have a slight equity edge against the limper’s range, it is not strong enough to play. There is too great a chance that one of the three players left holds a hand that has you dominated, such as a better ace or a pocket pair. Even if you raise to isolate (which may force one of the players left to act to fold a better hand), they may realize what you are doing and relax their calling and/or three-betting standards. You should wait for a better hand before you take a shot at the limper.
+
+Answer initially disclosed by the user on 2026-12-07; full explanation supplied in two photographs on 2026-12-08. Page boundary: after “it is not” on p. 317. Book metadata and betting structure remain unverified.
+
+## Independent combinatorial analysis (2026-12-08)
+
+Define a threat holding as any pocket pair or an unpaired ace with a strictly higher kicker than hero. This is the author's illustrative category, not a claim that every pair strictly dominates hero or that all such hands continue. With only hero cards known, enumerate qualifying two-card subsets from 50 unseen cards (1,225 possible holdings). A7o has 144 qualifying subsets; A2o has 204. For n labeled players, exact inclusion–exclusion counts ordered disjoint qualifying hands for each intersection, with denominator C(50,2)*C(48,2)*... . Do not assume independent hands.
+
+| Hero | Players yet to act | Probability of at least one threat |
+|---|---:|---:|
+| A7o | 2 | 22.2223% |
+| A2o | 2 | 30.8545% |
+| A7o | 3 | 31.5347% |
+| A2o | 3 | 42.9245% |
+
+These are unconditional-with-respect-to-actions benchmarks, conditional only on hero cards; no UTG limp range or preceding fold ranges are imposed. These are not probabilities of a call or three-bet, and not EV estimates.
+
+## Research implications
+
+Model the players yet to act separately by position, stack, holding distribution, and response to hero's isolation raise. Include adaptive opponents who widen cold-call/three-bet ranges when they recognize an isolation attempt, alongside static opponents. Account for the button retaining postflop position when hero is CO. Compare fold, call, and raise using matched public-state counterfactuals, and keep private cards inaccessible to the decision policy. Use PT-PF-001 and PT-PF-002 jointly as reference cases, not as hard-coded action rules. The author's conditional statement about A2o's possible equity edge is not numerically verified here.
 
 ## Disposition
 
