@@ -1,0 +1,94 @@
+name: SM native crosscheck
+on:
+  push:
+    branches: [research/sm-native-crosscheck]
+    paths: ['.github/workflows/sm-native-crosscheck.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce valuation and execute native policy fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -I src/engine/local_engine tests/kibitzer/sm_native_valuation.cpp src/engine/local_engine/handevaluator.cpp -o /tmp/smval
+          /tmp/smval | tee sm-native-values.csv
+          cat >/tmp/ln3.cpp <<'CPP'
+          #define KIBITZER_FACTORIAL_AB
+          #define KIBITZER_V117
+          #define KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
+          #include "benchmark_v116_preflop_frequency_discovery.cpp"
+          int card(std::string s){
+            return int(std::string("23456789TJQKA").find(s[0]))+13*int(std::string("dhsc").find(s[1]));
+          }
+          Table init(unsigned seed,int n,int bb,int dealer,int street,std::string a,std::string b,std::initializer_list<std::string> board){
+            Table t(seed,116);t.logging=false;t.abMode=3;t.applyExactPolicy=true;t.bb=bb;t.high=0;t.inc=bb;t.street=street;
+            t.dealer=dealer;t.sb=n==2?dealer:(dealer+1)%n;t.bbi=n==2?1-dealer:(dealer+2)%n;
+            t.deck.fill(-1);t.deck[0]=card(a);t.deck[1]=card(b);t.board.fill(-1);
+            int k=0;for(auto c:board)t.board[k++]=card(c);
+            if(k!=street+2)throw std::runtime_error("invalid street");
+            for(int i=0;i<10;i++){auto& q=t.p[i];q.cash=i<n?1000000:0;q.set=q.total=q.action=0;q.actedAt=-1;q.live=i<n;q.raised=q.paidRiver=false;}
+            return t;
+          }
+          void payOld(Table& t,int seat,int amount){t.pay(seat,amount);t.p[seat].set=0;}
+          void act(Table& t,int i,int action,int paid){
+            auto& q=t.p[i];t.hist.push_back({i,t.street,action,paid,t.pot(),t.high,q.set,q.cash,t.live()});
+            t.pay(i,paid);if(action>=4){t.inc=std::max(t.bb,q.set-t.high);t.high=q.set;q.raised=true;}
+            q.action=action;q.actedAt=t.high;
+          }
+          void nextStreet(Table& t){++t.street;t.high=0;t.inc=t.bb;for(auto& q:t.p){q.set=q.action=0;q.actedAt=-1;q.raised=q.paidRiver=false;}}
+          const char* name(Action a){switch(a){case Action::Fold:return "FOLD";case Action::Call:return "CALL";case Action::Raise:return "RAISE";case Action::Check:return "CHECK";default:return "OTHER";}}
+          void run(std::string label,Table t,unsigned seed){
+            if(t.live()<2||!t.p[0].live||t.p[0].cash<=0)throw std::runtime_error("invalid state");
+            for(int i=2;i<52;i++)if(t.deck[i]!=-1)throw std::runtime_error("private or future card visible");
+            for(int i=t.street+2;i<5;i++)if(t.board[i]!=-1)throw std::runtime_error("future board visible");
+            const auto d=t.hero(seed);
+            std::cout<<"SM-POLICY "<<label<<" seed="<<seed<<" pot="<<t.pot()<<" price="<<t.price(0)<<" stack="<<t.p[0].cash<<" action="<<name(d.action)<<" amount="<<d.amount<<" reason="<<d.reason<<'\n';
+          }
+          void foldSeat(Table& t,int i){act(t,i,1,0);t.p[i].live=false;}
+          void preflop(Table& t){t.street=0;t.high=t.inc=t.bb;t.pay(t.sb,t.bb/2);t.pay(t.bbi,t.bb);}
+          int main(){
+            HandEvaluator::init();
+            for(unsigned seed:{101u,202u,303u}){
+              for(auto a: {std::string("Ks"),std::string("As")}){
+                for(int raiseTo:{200,300,500}){
+                  // Five seats: UTG and CO limp; BTN raises; SB folds, BB and both limpers call.
+                  // Flop BB and UTG check, CO bets, BTN faces one BB.
+                  auto t=init(seed,5,100,0,1,a,a=="Ks"?"Qc":"Kc",{"Tc","7d","4h"});
+                  for(int i=0;i<5;i++)t.p[i].cash=10000;
+                  preflop(t);act(t,3,3,100);act(t,4,3,100);act(t,0,5,raiseTo);foldSeat(t,1);
+                  for(int i:{2,3,4})act(t,i,3,raiseTo-100);
+                  nextStreet(t);act(t,2,2,0);act(t,3,2,0);act(t,4,4,100);
+                  if(t.live()!=4||t.pot()!=4*raiseTo+150||t.price(0)!=100||t.dealer!=0)throw std::runtime_error("SM1 state");
+                  run("SM1-"+a+"-pre"+std::to_string(raiseTo),t,seed);
+                }
+              }
+              for(int raiseTo:{200,400,700}){
+                // Three seats, BTN 1 raises; SB 2 and BB hero call. SB leads flop; BTN yet to act.
+                auto t=init(seed,3,100,1,1,"As","Kc",{"Ad","Tc","3d"});
+                for(int i=0;i<3;i++)t.p[i].cash=10000;
+                preflop(t);act(t,1,5,raiseTo);act(t,2,3,raiseTo-50);act(t,0,3,raiseTo-100);
+                nextStreet(t);act(t,2,4,100);
+                if(t.live()!=3||t.pot()!=3*raiseTo+100||t.price(0)!=100||t.minRaise(0)!=200)throw std::runtime_error("SM2 state");
+                run("SM2-pre"+std::to_string(raiseTo),t,seed);
+              }
+            }
+          }
+          CPP
+          g++ -std=c++20 -O2 -I tests/kibitzer -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            /tmp/ln3.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/ln3
+          /tmp/ln3 | tee ln-p3-results.txt
+          cat ln-p3-results.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sm-native-crosscheck
+          path: |
+            sm-native-values.csv
+            ln-p3-results.txt
+          retention-days: 30
