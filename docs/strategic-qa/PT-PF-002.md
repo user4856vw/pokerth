@@ -1,6 +1,10 @@
 # PT-PF-002 — A2o in the cutoff against a loose-passive UTG limper
 
-Source: user-supplied photograph, Pre-Flop Play, Quiz No. 2, 2026-12-07. Book metadata and betting structure not established.
+Source: user-supplied photograph, Pre-Flop Play, Quiz No. 2, 2026-12-07.
+
+Bibliographic identification (cover supplied 2026-12-08): Nick “Stoxtrader” Grudzien and Geoff “Zobags” Herzog, *Winning in Tough Hold ’em Games: Short-Handed and High-Stakes Concepts and Theory for Limit Hold ’em*, Two Plus Two Publishing, 2007, ISBN 978-1-880685-38-9 (catalogued English edition; exact printing of user's copy unverified). Bibliographic record: https://search.worldcat.org/title/126889243?tab=details .
+
+**Reference domain: fixed-limit Hold'em. Tested domain: no-limit tournament PokerTH, equal stacks, chip decisions.** Preserve original blind execution and historical action comparison, but classify as cross-format strategic reference, not a normative no-limit regression or correctness verdict. Fixed-limit betting geometry, capped raises and later-street bet sizes differ; stack-depth grid and sizing in the headless fixture were test assumptions, not book parameters. Validate any candidate in the no-limit domain independently; no production changes authorized.
 
 ## Original question
 
@@ -30,7 +34,7 @@ A1/B4a interventions: zero. Deep-stack answer: C. Fold. All 15 decisions execute
 
 Answer: C. You should fold. Even though your hand might have a slight equity edge against the limper’s range, it is not strong enough to play. There is too great a chance that one of the three players left holds a hand that has you dominated, such as a better ace or a pocket pair. Even if you raise to isolate (which may force one of the players left to act to fold a better hand), they may realize what you are doing and relax their calling and/or three-betting standards. You should wait for a better hand before you take a shot at the limper.
 
-Answer initially disclosed by the user on 2026-12-07; full explanation supplied in two photographs on 2026-12-08. Page boundary: after “it is not” on p. 317. Book metadata and betting structure remain unverified.
+Answer initially disclosed by the user on 2026-12-07; full explanation supplied in two photographs on 2026-12-08. Page boundary: after “it is not” on p. 317.
 
 ## Independent combinatorial analysis (2026-12-08)
 
