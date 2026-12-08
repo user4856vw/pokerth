@@ -1,0 +1,61 @@
+name: Multi-limper connector QA
+on:
+  push:
+    branches: [qa/multi-limper-connectors]
+    paths: ['.github/workflows/qa-multi-limper-connectors.yml']
+permissions:
+  contents: read
+jobs:
+  decision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute unchanged headless policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >/tmp/quiz.cpp <<'CPP'
+          #define KIBITZER_FACTORIAL_AB
+          #define KIBITZER_V117
+          #define KIBITZER_PREFLOP_DISCOVERY_NO_MAIN
+          #include "benchmark_v116_preflop_frequency_discovery.cpp"
+          const char* actionName(Action a){
+              switch(a){case Action::Fold:return "FOLD";case Action::Call:return "CALL";case Action::Raise:return "RAISE";case Action::Check:return "CHECK";default:return "OTHER";}
+          }
+          int main(){
+              HandEvaluator::init();
+              for(int hi:{30,29}) for(int limpers:{1,2,3}) for(int depth:{5,10,20,50,100}) for(unsigned seed:{101u,202u,303u}){
+                  Table t(seed,116);t.logging=false;t.abMode=3;t.applyExactPolicy=true;
+                  t.bb=100;t.high=t.inc=100;t.street=0;t.dealer=0;t.sb=1;t.bbi=2;
+                  t.deck.fill(-1);t.deck[0]=hi;t.deck[1]=hi-1;
+                  t.board.fill(-1);
+                  for(int i=0;i<10;++i){
+                      auto& q=t.p[i];q.cash=i<6?depth*100:0;q.set=q.total=q.action=0;
+                      q.live=i<6;q.actedAt=-1;q.raised=q.paidRiver=false;
+                  }
+                  t.pay(1,50);t.pay(2,100);
+                  for(int i=3;i<6;++i){
+                      if(i<3+limpers){
+                          int before=t.pot();t.pay(i,100);t.p[i].action=3;t.p[i].actedAt=100;
+                          t.hist.push_back({i,0,3,100,before,100,0,depth*100,t.live()});
+                      }else{
+                          int before=t.live();t.p[i].live=false;t.p[i].action=1;
+                          t.hist.push_back({i,0,1,0,t.pot(),100,0,depth*100,before});
+                      }
+                  }
+                  if(t.alive()!=6||t.live()!=3+limpers||t.role(0)!=0||t.pot()!=150+100*limpers||t.price(0)!=100)
+                      throw std::runtime_error("invalid quiz state");
+                  const auto d=t.hero(seed);
+                  std::cout<<"CONNECTORS hand="<<(hi==30?"65s":"54s")<<" limpers="<<limpers<<" depth="<<depth<<" seed="<<seed
+                      <<" action="<<actionName(d.action)<<" amount="<<d.amount
+                      <<" reason="<<d.reason<<" A1="<<t.abA<<" B4a="<<t.abB<<std::endl;
+              }
+          }
+          CPP
+          g++ -std=c++20 -O2 -I tests/kibitzer -I src -I src/engine/local_engine -I src/gui/qt6-qml/cpp \
+            /tmp/quiz.cpp src/engine/local_engine/aiengine4.cpp \
+            src/engine/local_engine/equitycalculator.cpp src/engine/local_engine/holecardsrange.cpp \
+            src/engine/local_engine/handevaluator.cpp -o /tmp/quiz
+          /tmp/quiz | tee /tmp/quiz-results.txt
+          cat /tmp/quiz-results.txt >> "$GITHUB_STEP_SUMMARY"
