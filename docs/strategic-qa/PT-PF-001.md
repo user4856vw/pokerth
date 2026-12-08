@@ -1,6 +1,10 @@
 # PT-PF-001 — A7o on the button against a loose-passive UTG limper
 
-Source: user-supplied photographs, “Pre-Flop Play”, Quiz No. 1, provided 2026-12-07. Book title, author, edition and betting structure not established from the supplied excerpts.
+Source: user-supplied photographs, “Pre-Flop Play”, Quiz No. 1, provided 2026-12-07.
+
+Bibliographic identification (cover supplied 2026-12-08): Nick “Stoxtrader” Grudzien and Geoff “Zobags” Herzog, *Winning in Tough Hold ’em Games: Short-Handed and High-Stakes Concepts and Theory for Limit Hold ’em*, Two Plus Two Publishing, 2007, ISBN 978-1-880685-38-9 (catalogued English edition; exact printing of user's copy unverified). Bibliographic record: https://search.worldcat.org/title/126889243?tab=details .
+
+**Reference domain: fixed-limit Hold'em. Tested domain: no-limit tournament PokerTH, equal stacks, chip decisions.** Preserve original blind execution and historical action comparison, but classify as cross-format strategic reference, not a normative no-limit regression or correctness verdict. Fixed-limit betting geometry, capped raises and later-street bet sizes differ; stack-depth grid and sizing in the headless fixture were test assumptions, not book parameters. Validate any candidate in the no-limit domain independently; no production changes authorized.
 
 ## Original question (transcription)
 
