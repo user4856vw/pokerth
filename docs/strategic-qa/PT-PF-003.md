@@ -28,4 +28,14 @@ A1/B4a interventions: zero. Deep-stack answer: A. Call. All 15 decisions execute
 
 ## Reference answer
 
-Not yet disclosed at the time of this record. Preserve the blind results unchanged upon disclosure.
+### Verbatim transcription (p. 318; user photograph supplied 2026-12-08)
+
+Answer: A. You should call. Even though you have a significant equity disadvantage against the limper’s range, the favorable implied odds and the fact that you have position make eight-seven suited playable here. Also, against a passive player, you will have a good idea of where you stand if you flop a marginal hand, like a pair of eights or sevens. Since your hand has no showdown value, you do not want to raise to isolate the loose-passive player. By raising, you also seriously diminish your favorable implied odds, since you will have to pay at least two bets to see the flop. Furthermore, raising to take the initiative does not have much value against a player who makes loose calls and most likely goes to the showdown too often.
+
+## Disposition and research implications
+
+Action match at 20, 50 and 100 BB, with the original blinded results retained. This is not a demonstration that the engine prices implied odds, equity realization, initiative or opponent-specific response probabilities: the baseline permits suited connectors to overlimp under a categorical rule.
+
+PT-PF-001 and PT-PF-003 form a controlled contrast: identical public action and position, different hero holdings. Future research must compare fold, call and raise for both hands; account for stack depth, implied and reverse implied odds, postflop position, weak-pair realization, opponent calling tendencies and the cost of obtaining initiative. Retain PT-PF-002 as the complementary fold case. The author's assertion of an equity disadvantage for 87s has not yet been independently quantified. “No showdown value” is interpreted as low unimproved showdown value, not literally zero equity. The wording “at least two bets” suggests a fixed-limit context but does not conclusively establish the betting structure; do not silently transfer fixed-limit sizing assumptions into no-limit experiments.
+
+Corpus action-match score after three quizzes: 2/3 at ordinary tested stack depths, not a population performance estimate. No production strategy changes.
